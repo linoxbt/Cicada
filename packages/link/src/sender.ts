@@ -21,11 +21,12 @@ import {
   decodeFrame,
   decodeJson,
   decodeNack,
-  encodeA,
+  encodeAVariants,
   encodeEnd,
   encodeFrame,
   encodeHello,
   encodeJson,
+  encodeJsonVariants,
   fragmentFrames,
   frame,
   isReplyTo,
@@ -33,6 +34,7 @@ import {
   programHashSync,
 } from "@cicada/protocol";
 import { type Clock, type TimerHandle, type Transport, realClock, sleep } from "@cicada/transport";
+import { CopyCounter } from "./copies";
 import { Emitter } from "./emitter";
 import type { FrameDirection } from "./receiver";
 import { DEFAULT_TIMING, type LinkTiming } from "./timing";
@@ -83,7 +85,12 @@ export interface SenderLinkOptions {
 
 interface Stored {
   msgId: number;
+  /** Each statement's frames in its smaller encoding (the first pass)... */
   frames: Map<number, Frame[]>;
+  /** ...and in the other one, for every other retransmission (A16); null if it does not fit. */
+  alt: Map<number, Frame[] | null>;
+  /** Transmissions of each statement so far. */
+  sends: Map<number, number>;
   end: Frame | null;
   /** NACKs received for this message; each resend round sends one more copy (max 3). */
   nacks: number;
@@ -130,7 +137,9 @@ export class SenderLink {
   private answeredMsgIds = new Set<number>();
   /** Inbound return traffic: reassembly and what was already handled. */
   private inbound = new Map<string, FragmentBuffer>();
-  private results = new Map<string, Frame[]>();
+  private copies = new CopyCounter();
+  /** Answered tool calls: the result in both encodings, and how often it went out (A16). */
+  private results = new Map<string, { variants: Frame[][]; sent: number }>();
   private running = false;
   private pumping = false;
   private unsubs: Array<() => void> = [];
@@ -211,7 +220,7 @@ export class SenderLink {
       patch: opts.patch,
       queue: new SendQueue<OutStatement>(),
       texts: [],
-      stored: { msgId, frames: new Map(), end: null, nacks: 0 },
+      stored: { msgId, frames: new Map(), alt: new Map(), sends: new Map(), end: null, nacks: 0 },
       ended: false,
       more: new Signal(),
       sent,
@@ -246,26 +255,25 @@ export class SenderLink {
   /** Answers a tool call; the result is cached so a repeated RPC_CALL gets it again. */
   sendRpcResult(msgId: number, callId: number, body: { ok: true; d: unknown } | { ok: false; e: string }): void {
     const key = callKey(this.session.session, msgId, callId);
-    const enc = encodeJson(body);
-    let frames: Frame[];
-    try {
-      frames = fragmentFrames(
-        { dir: SENDER_DIR, type: FrameType.RPC_RESULT, session: this.session.session, msgId, seq: callId, codec: enc.codec, patch: false },
-        enc.bytes,
-        this.opts.transport.mtu,
-      );
-    } catch {
-      // Too large even when fragmented: answer with an error the phone can show.
-      const err = encodeJson({ ok: false, e: "result too large" });
-      frames = fragmentFrames(
-        { dir: SENDER_DIR, type: FrameType.RPC_RESULT, session: this.session.session, msgId, seq: callId, codec: err.codec, patch: false },
-        err.bytes,
-        this.opts.transport.mtu,
-      );
+    const header = { dir: SENDER_DIR, type: FrameType.RPC_RESULT, session: this.session.session, msgId, seq: callId, patch: false } as const;
+    const variants: Frame[][] = [];
+    for (const enc of encodeJsonVariants(body)) {
+      try {
+        const frames = fragmentFrames({ ...header, codec: enc.codec }, enc.bytes, this.opts.transport.mtu);
+        // The second encoding only when it costs no extra frame.
+        if (!variants.length || frames.length <= variants[0]!.length) variants.push(frames);
+      } catch {
+        // this encoding is too large even when fragmented
+      }
     }
-    this.results.set(key, frames);
+    if (!variants.length) {
+      // Too large either way: answer with an error the phone can show.
+      const err = encodeJson({ ok: false, e: "result too large" });
+      variants.push(fragmentFrames({ ...header, codec: err.codec }, err.bytes, this.opts.transport.mtu));
+    }
+    this.results.set(key, { variants, sent: 1 });
     if (this.results.size > CALL_MEMORY) this.results.delete(this.results.keys().next().value!);
-    this.queueReply(`rpc:${key}`, frames);
+    this.queueReply(`rpc:${key}`, variants[0]!);
   }
 
   // -------------------------------------------------------------------------------------
@@ -364,8 +372,9 @@ export class SenderLink {
     const key = callKey(this.session.session, f.msgId, f.seq);
     let buf = this.inbound.get(`R:${key}`);
     if (buf?.complete) {
+      // A retry: the result was lost. Send it in the other encoding this time (A16).
       const result = this.results.get(key);
-      if (result) this.queueReply(`rpc:${key}`, result); // a retry: the result was lost
+      if (result) this.queueReply(`rpc:${key}`, result.variants[result.sent++ % result.variants.length]!);
       return; // otherwise the call is still running
     }
     if (!buf) this.remember(`R:${key}`, (buf = new FragmentBuffer()));
@@ -463,18 +472,29 @@ export class SenderLink {
           this.events.emit("statementDropped", { msgId: m.msgId, name: stmt.name, reason: `more than ${MAX_STATEMENTS} statements` });
           continue;
         }
-        const enc = encodeA(stmt.text);
+        const [enc, other] = encodeAVariants(stmt.text);
         const seq = m.texts.length;
+        const header = { dir: SENDER_DIR, type: FrameType.STMT, session, msgId: m.msgId, seq, patch: m.patch } as const;
         let frames: Frame[];
         try {
-          frames = fragmentFrames({ dir: SENDER_DIR, type: FrameType.STMT, session, msgId: m.msgId, seq, codec: enc.codec, patch: m.patch }, enc.bytes, mtu);
+          frames = fragmentFrames({ ...header, codec: enc.codec }, enc.bytes, mtu);
         } catch (err) {
           const reason = err instanceof ProtocolError ? err.message : String(err);
           this.events.emit("statementDropped", { msgId: m.msgId, name: stmt.name, reason });
           continue;
         }
+        let alt: Frame[] | null = null;
+        try {
+          alt = fragmentFrames({ ...header, codec: other.codec }, other.bytes, mtu);
+        } catch {
+          // the other encoding does not fit: resends repeat the first one
+        }
+        // Only when it costs no extra frame: each one more is one more chance to lose the lot.
+        if (alt && alt.length > frames.length) alt = null;
         m.texts.push(stmt.text);
         m.stored.frames.set(seq, frames);
+        m.stored.alt.set(seq, alt);
+        m.stored.sends.set(seq, 1);
         await begin();
         this.events.emit("statementSending", { msgId: m.msgId, seq, name: stmt.name });
         for (const f of frames) bytes += await this.transmitOne(f, true);
@@ -515,7 +535,7 @@ export class SenderLink {
     for (let round = 0; round < this.t.maxBlindRounds; round++) {
       if (!this.running || this.session.session !== session || !unanswered()) return;
       await this.channel.quiet(this.t.senderGuardMs, () => this.running);
-      await this.transmit([this.helloFrame(), ...[...m.stored.frames.values()].flat(), end]);
+      await this.transmit([this.helloFrame(), ...[...m.stored.frames.keys()].flatMap((s) => this.nextFrames(m.stored, s)), end]);
       await this.awaitWindow(m.msgId);
       if (this.running && this.session.session === session && unanswered()) await this.awaitWindow(m.msgId, this.stallAnswerMs());
     }
@@ -531,12 +551,23 @@ export class SenderLink {
     const stored = this.store.get(msgId);
     if (!stored?.end) return;
     const copies = Math.min(MAX_RESEND_COPIES, Math.max(1, stored.nacks));
-    const once = [...seqs].sort((a, b) => a - b).flatMap((s) => stored.frames.get(s) ?? []);
+    const order = [...seqs].filter((s) => stored.frames.has(s)).sort((a, b) => a - b);
     const frames: Frame[] = [];
-    for (let i = 0; i < copies; i++) frames.push(...once);
+    for (let i = 0; i < copies; i++) frames.push(...order.flatMap((s) => this.nextFrames(stored, s)));
     for (let i = 0; i < copies; i++) frames.push(stored.end);
     await this.transmit(frames);
     if (!(await this.awaitWindow(msgId))) await this.probe(msgId);
+  }
+
+  /**
+   * A statement's frames for its next transmission. Encodings alternate (A16): a frame whose
+   * sound fails in this room tends to fail the same way again, and other bytes make other tones.
+   */
+  private nextFrames(stored: Stored, seq: number): Frame[] {
+    const n = stored.sends.get(seq) ?? 1;
+    stored.sends.set(seq, n + 1);
+    const alt = stored.alt.get(seq);
+    return n % 2 === 1 && alt ? alt : (stored.frames.get(seq) ?? []);
   }
 
   /**
@@ -610,8 +641,9 @@ export class SenderLink {
     return bytes;
   }
 
-  private async transmitOne(f: Frame, gap: boolean): Promise<number> {
+  private async transmitOne(frameIn: Frame, gap: boolean): Promise<number> {
     if (!this.running || this.session.blocked) return 0;
+    const f = this.copies.stamp(frameIn);
     if (gap) await sleep(this.clock, this.t.frameGapMs);
     // Never start a frame over someone else's (our own frames have finished by now).
     while (this.channel.busy && this.running) await this.channel.changed();

@@ -24,6 +24,18 @@ export function encodeBytes(raw: Uint8Array, dict: Uint8Array = DICT): Encoded {
   return z.length < raw.length ? { bytes: z, codec: Codec.A } : { bytes: raw, codec: Codec.RAW };
 }
 
+/**
+ * The same payload in both encodings, the smaller first (A16). A retransmission alternates
+ * between them, because a frame whose sound fails in a room tends to fail again identically:
+ * other bytes make other tones. The codec field tells the receiver which one it got.
+ */
+export function encodeBytesVariants(raw: Uint8Array, dict: Uint8Array = DICT): [Encoded, Encoded] {
+  const z = deflateRaw(raw, { level: 9, dictionary: dict });
+  const a: Encoded = { bytes: z, codec: Codec.A };
+  const r: Encoded = { bytes: raw, codec: Codec.RAW };
+  return z.length < raw.length ? [a, r] : [r, a];
+}
+
 export function decodeBytes(bytes: Uint8Array, codec: number, dict: Uint8Array = DICT): Uint8Array | null {
   if (codec === Codec.RAW) return bytes;
   if (codec !== Codec.A) return null; // codec B is a stretch goal and not built
@@ -54,6 +66,16 @@ export function decodeA(bytes: Uint8Array, codec: number, dict: Uint8Array = DIC
 /** A return-path payload (ACTION, RPC_CALL, RPC_RESULT) as minified JSON through codec A. */
 export function encodeJson(value: unknown, dict: Uint8Array = DICT): Encoded {
   return encodeA(JSON.stringify(value), dict);
+}
+
+/** Both encodings of a statement, the smaller (what encodeA returns) first (A16). */
+export function encodeAVariants(stmt: string, dict: Uint8Array = DICT): [Encoded, Encoded] {
+  return encodeBytesVariants(encoder.encode(stmt), dict);
+}
+
+/** Both encodings of a return-path payload, the smaller first (A16). */
+export function encodeJsonVariants(value: unknown, dict: Uint8Array = DICT): [Encoded, Encoded] {
+  return encodeAVariants(JSON.stringify(value), dict);
 }
 
 export function decodeJson(bytes: Uint8Array, codec: number, dict: Uint8Array = DICT): unknown {

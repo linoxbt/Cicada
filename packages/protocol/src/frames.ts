@@ -4,7 +4,8 @@
 //   byte 0   ver (bits 7-6, 01) | dir (bit 5) | type (bits 4-0)
 //   byte 1   session
 //   byte 2   msgId
-//   byte 3   seq: statement index for STMT, call id for RPC frames, otherwise 0
+//   byte 3   seq: statement index for STMT, call id for RPC frames, otherwise a copy number
+//            (0 on the first copy, A16) that receivers ignore
 //   byte 4   patch (bit 7) | codec (bits 6-5) | last (bit 4) | frag (bits 3-0)
 //   ...      payload, up to frameMax - 6 bytes
 //   last     CRC-8 over every byte before it

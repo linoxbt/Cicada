@@ -33,7 +33,7 @@ import {
   encodeError,
   encodeFrame,
   encodeHelloAck,
-  encodeJson,
+  encodeJsonVariants,
   encodeNack,
   fragmentFrames,
   frame,
@@ -42,6 +42,7 @@ import {
   programHashSync,
 } from "@cicada/protocol";
 import { type Clock, type TimerHandle, type Transport, realClock, sleep } from "@cicada/transport";
+import { CopyCounter } from "./copies";
 import { Emitter } from "./emitter";
 import { DEFAULT_TIMING, type LinkTiming } from "./timing";
 import { ChannelWatch, Signal } from "./waiters";
@@ -114,7 +115,8 @@ interface Outgoing {
 
 interface ReturnCall {
   msgId: number;
-  frames: Frame[];
+  /** The payload in both encodings; attempts alternate between them (A16). */
+  variants: Frame[][];
   attempts: number;
   retry: TimerHandle | null;
   timeout: TimerHandle | null;
@@ -140,6 +142,7 @@ export class ReceiverLink {
   private current: Inbound | null = null;
   /** Recently completed msgIds; a duplicate END for one is ACKed again. */
   private completed = new Map<number, true>();
+  private copies = new CopyCounter();
   private outbox: Outgoing[] = [];
   private calls = new Map<number, ReturnCall>();
   private running = false;
@@ -205,19 +208,20 @@ export class ReceiverLink {
     const session = this.session.session;
     if (session === null) return Promise.reject(new Error("no session yet: waiting for the sender's HELLO"));
     const msgId = this.msgIds.next();
-    const enc = encodeJson(body);
-    let frames: Frame[];
-    try {
-      frames = fragmentFrames(
-        { dir: RECEIVER_DIR, type, session, msgId, seq: callId, codec: enc.codec, patch: false },
-        enc.bytes,
-        this.opts.transport.mtu,
-      );
-    } catch (err) {
-      return Promise.reject(err instanceof Error ? err : new Error(String(err)));
+    const variants: Frame[][] = [];
+    let error: unknown = null;
+    for (const enc of encodeJsonVariants(body)) {
+      try {
+        const frames = fragmentFrames({ dir: RECEIVER_DIR, type, session, msgId, seq: callId, codec: enc.codec, patch: false }, enc.bytes, this.opts.transport.mtu);
+        // The second encoding only when it costs no extra frame.
+        if (!variants.length || frames.length <= variants[0]!.length) variants.push(frames);
+      } catch (err) {
+        error ??= err;
+      }
     }
+    if (!variants.length) return Promise.reject(error instanceof Error ? error : new Error(String(error)));
     return new Promise((resolve, reject) => {
-      const call: ReturnCall = { msgId, frames, attempts: 0, retry: null, timeout: null, queued: false, resolve, reject };
+      const call: ReturnCall = { msgId, variants, attempts: 0, retry: null, timeout: null, queued: false, resolve, reject };
       if (type === FrameType.RPC_CALL) {
         call.result = new FragmentBuffer();
         call.timeout = this.clock.setTimeout(() => this.failCall(call, new Error("tool call timed out")), this.t.rpcTimeoutMs);
@@ -234,7 +238,7 @@ export class ReceiverLink {
       priority: 1,
       build: () => {
         call.queued = false;
-        return this.calls.get(call.msgId) === call ? call.frames : null;
+        return this.calls.get(call.msgId) === call ? call.variants[call.attempts % call.variants.length]! : null;
       },
       sent: () => {
         call.attempts++;
@@ -319,7 +323,7 @@ export class ReceiverLink {
 
   private onRpcResult(f: Frame): void {
     const call = this.calls.get(f.msgId);
-    if (!call?.result || f.seq !== call.frames[0]!.seq) return;
+    if (!call?.result || f.seq !== call.variants[0]![0]!.seq) return;
     const done = call.result.add(f);
     if (!done) return;
     const body = decodeJson(done.bytes, done.codec);
@@ -585,8 +589,9 @@ export class ReceiverLink {
     }
   }
 
-  private async transmit(frames: Frame[]): Promise<void> {
+  private async transmit(framesIn: Frame[]): Promise<void> {
     const mtu = this.opts.transport.mtu;
+    const frames = framesIn.map((f) => this.copies.stamp(f));
     const encoded = frames.map((f) => encodeFrame(f, mtu));
     const total = encoded.reduce((n, b) => n + b.length, 0);
     this.events.emit("sending", { active: true, bytes: total });

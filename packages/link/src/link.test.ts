@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
-import { FrameType, RECEIVER_DIR } from "@cicada/protocol";
+import { type Frame, FrameType, RECEIVER_DIR, encodeFrame } from "@cicada/protocol";
 import { describe, expect, it } from "vitest";
+import { CopyCounter } from "./copies";
 import { createHarness, statementsOf, TEST_IDENTITY } from "./harness";
 import { applyMessage } from "./program";
 
@@ -177,6 +178,62 @@ describe("recovery", () => {
     await h.deliver(CLINICS, true);
     expect(Math.max(...h.statementCounts.values())).toBe(1);
     h.stop();
+  });
+});
+
+describe("a room that loses one exact sound every time (A16)", () => {
+  /** Drops every frame whose bytes equal the first one `pick` chooses: the same sound, the same loss. */
+  const deafTo = (h: ReturnType<typeof createHarness>, pick: (f: Frame) => boolean) => {
+    let bad: string | null = null;
+    let drops = 0;
+    h.toReceiver.drop = (f) => {
+      const key = encodeFrame(f, 120).join(",");
+      if (bad === null && pick(f)) bad = key;
+      if (key !== bad) return false;
+      drops++;
+      return true;
+    };
+    return () => drops;
+  };
+
+  it("gets a statement through by resending it in the other encoding", async () => {
+    const h = createHarness();
+    const drops = deafTo(h, (f) => f.type === FrameType.STMT && f.seq === 3);
+    const codecs: number[] = [];
+    h.sender.events.on("frame", (e) => {
+      if (e.direction === "out" && e.frame.type === FrameType.STMT && e.frame.seq === 3) codecs.push(e.frame.codec);
+    });
+    await h.start();
+    const c = await h.deliver(FIRST, false);
+    expect(c).toMatchObject({ missing: [], rounds: 1 });
+    expect(drops()).toBe(1);
+    expect(new Set(codecs).size).toBe(2); // codec A first, raw on the resend
+    h.stop();
+  });
+
+  it("gets END through by numbering its copies", async () => {
+    const h = createHarness();
+    const drops = deafTo(h, (f) => f.type === FrameType.END);
+    const endSeqs: number[] = [];
+    h.sender.events.on("frame", (e) => {
+      if (e.direction === "out" && e.frame.type === FrameType.END) endSeqs.push(e.frame.seq);
+    });
+    await h.start();
+    const c = await h.deliver(FIRST, false);
+    expect(c!.missing).toEqual([]);
+    expect(drops()).toBe(1);
+    expect(endSeqs.slice(0, 2)).toEqual([0, 1]);
+    expect(h.program.base).not.toBe("");
+    h.stop();
+  });
+
+  it("numbers copies per control frame, and never touches a statement's seq", () => {
+    const copies = new CopyCounter();
+    const end = { dir: 0, type: FrameType.END, session: 7, msgId: 2, seq: 0, patch: false, codec: 0, last: true, frag: 0, payload: new Uint8Array(6) };
+    expect([0, 1, 2].map(() => copies.stamp(end).seq)).toEqual([0, 1, 2]);
+    expect(copies.stamp({ ...end, msgId: 3 }).seq).toBe(0); // another message starts again
+    const stmt = { ...end, type: FrameType.STMT, seq: 5 };
+    expect([copies.stamp(stmt).seq, copies.stamp(stmt).seq]).toEqual([5, 5]);
   });
 });
 

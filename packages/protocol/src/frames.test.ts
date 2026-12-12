@@ -236,6 +236,21 @@ describe("fragmentation", () => {
     );
   });
 
+  it("starts over when a fragment arrives in the other encoding (A16)", () => {
+    const head = { dir: 0, type: FrameType.STMT, session: 1, msgId: 1, seq: 0, patch: false } as const;
+    const zipped = fragmentFrames({ ...head, codec: 1 }, bytes(size + 3), frameMax);
+    const raw = fragmentFrames({ ...head, codec: 0 }, bytes(size * 2 + 9), frameMax);
+    const buf = new FragmentBuffer();
+    expect(buf.add(zipped[0]!)).toBeNull(); // the codec A copy's first half, then it is lost
+    expect(buf.add(raw[1]!)).toBeNull(); // the raw retransmission: the half above is useless now
+    expect(buf.add(zipped[1]!)).toBeNull(); // a late codec A half cannot join the raw parts either
+    expect(buf.add(raw[0]!)).toBeNull();
+    expect(buf.add(raw[1]!)).toBeNull();
+    const r = buf.add(raw[2]!);
+    expect(r?.codec).toBe(0);
+    expect(r?.bytes).toEqual(bytes(size * 2 + 9));
+  });
+
   it("waits while any fragment up to last is missing", () => {
     const frames = fragmentFrames({ dir: 0, type: FrameType.STMT, session: 1, msgId: 1, seq: 0, codec: 0, patch: false }, bytes(size * 3), frameMax);
     const buf = new FragmentBuffer();

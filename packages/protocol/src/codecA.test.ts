@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { library } from "@cicada/library";
 import { createParser } from "@openuidev/lang-core";
 import { describe, expect, it } from "vitest";
-import { decodeA, decodeBytes, decodeJson, encodeA, encodeJson } from "./codecA";
+import { decodeA, decodeBytes, decodeJson, encodeA, encodeAVariants, encodeJson, encodeJsonVariants } from "./codecA";
 import { DICT, DICT_ID, DICT_SHA256 } from "./dict.generated";
 import { Codec } from "./frames";
 import { minify } from "./minify";
@@ -91,6 +91,26 @@ describe("codec A", () => {
     const raw = stmts.reduce((n, s) => n + new TextEncoder().encode(s).length, 0);
     const coded = stmts.reduce((n, s) => n + encodeA(s).bytes.length, 0);
     expect(coded).toBeLessThan(raw);
+  });
+});
+
+describe("both encodings for retransmissions (A16)", () => {
+  it("puts the smaller first, matches encodeA, and both decode to the statement", () => {
+    for (const s of statements) {
+      const [first, other] = encodeAVariants(s);
+      expect(first).toEqual(encodeA(s));
+      expect(first.bytes.length).toBeLessThanOrEqual(other.bytes.length);
+      expect(new Set([first.codec, other.codec])).toEqual(new Set([Codec.A, Codec.RAW]));
+      expect(decodeA(first.bytes, first.codec)).toBe(s);
+      expect(decodeA(other.bytes, other.codec)).toBe(s);
+    }
+  });
+
+  it("does the same for return-path JSON", () => {
+    const value = { ok: true, d: { id: "H-0042" } };
+    const [first, other] = encodeJsonVariants(value);
+    expect(first).toEqual(encodeJson(value));
+    expect(decodeJson(other.bytes, other.codec)).toEqual(value);
   });
 });
 

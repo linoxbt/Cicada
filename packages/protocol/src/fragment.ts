@@ -73,7 +73,9 @@ export class FragmentBuffer {
       (f.last && this.lastIndex !== null && this.lastIndex !== f.frag) ||
       (f.last && [...this.parts.keys()].some((k) => k > f.frag)) ||
       (!f.last && this.lastIndex !== null && f.frag > this.lastIndex);
-    if (contradicts) this.reset();
+    // A fragment in the other encoding is from a retransmission (A16): the partial payload
+    // cannot be joined with it, so start over from this one.
+    if (contradicts || (this.parts.size > 0 && f.codec !== this.codec)) this.reset();
     if (this.parts.size === 0) {
       this.codec = f.codec;
       this.patch = f.patch;
