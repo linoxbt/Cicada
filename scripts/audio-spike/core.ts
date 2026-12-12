@@ -22,41 +22,33 @@ export const MAGIC = 0xc1;
 export const HEADER_BYTES = 8;
 export const CRC_BYTES = 1;
 /** ggwave's variable-length limit (kMaxLengthVariable). ggwave does not enforce it on encode. */
-export const GGWAVE_MAX_BYTES = 140;
+
 /** Smallest spike frame: header, one payload byte, CRC. */
 export const MIN_FRAME_BYTES = HEADER_BYTES + 1 + CRC_BYTES;
 /** Binary-safety frames carry 128 sequential byte values; two of them cover 0-255. */
 export const BINARY_PAYLOAD_BYTES = 128;
 export const BINARY_FRAME_BYTES = HEADER_BYTES + BINARY_PAYLOAD_BYTES + CRC_BYTES;
 
-export const AUDIBLE_PROTOCOLS = ["AUDIBLE_NORMAL", "AUDIBLE_FAST", "AUDIBLE_FASTEST"] as const;
-/** Gate A's fallback (SPEC §17): the same modulation above most speech and room noise. */
-export const ULTRASOUND_PROTOCOLS = ["ULTRASOUND_NORMAL", "ULTRASOUND_FAST", "ULTRASOUND_FASTEST"] as const;
-/** Order matters: a protocol's index here is what the frame's flags carry. */
-export const PROTOCOLS = [...AUDIBLE_PROTOCOLS, ...ULTRASOUND_PROTOCOLS] as const;
-
-/**
- * A receiver listens to one band. Listening to both costs reliability: with no air, 36 of 1,920
- * frames were lost listening to all six protocols against 27 listening to one band, the same as
- * listening to the single protocol under test (Dec 12). Production listens to one protocol.
- */
-export type Band = "audible" | "ultrasound";
-export const BAND_PROTOCOLS: Readonly<Record<Band, readonly SpikeProtocol[]>> = {
-  audible: AUDIBLE_PROTOCOLS,
-  ultrasound: ULTRASOUND_PROTOCOLS,
-};
-export const bandOf = (p: SpikeProtocol): Band => (p.startsWith("ULTRASOUND_") ? "ultrasound" : "audible");
-export type SpikeProtocol = (typeof PROTOCOLS)[number];
+// The protocol list lives with the audio transport; the spike's flags use the same order.
+import {
+  AUDIBLE_PROTOCOLS,
+  BAND_PROTOCOLS,
+  type Band,
+  GGWAVE_MAX_BYTES,
+  PROTOCOLS,
+  type Protocol,
+  ULTRASOUND_PROTOCOLS,
+  bandOf,
+  protocolLabel,
+} from "@cicada/transport-audio/protocols";
+export { AUDIBLE_PROTOCOLS, BAND_PROTOCOLS, type Band, GGWAVE_MAX_BYTES, PROTOCOLS, ULTRASOUND_PROTOCOLS, bandOf, protocolLabel };
+export type SpikeProtocol = Protocol;
 
 const FLAG_PROTOCOL = 0x07;
 const FLAG_DSS = 0x08;
 const FLAG_BINARY = 0x10;
 const FLAG_RESERVED = 0xe0;
 
-/** Short label for tables and logs: "fast", "ultra fast". */
-export function protocolLabel(p: SpikeProtocol): string {
-  return p.replace("AUDIBLE_", "").replace("ULTRASOUND_", "ultra ").toLowerCase();
-}
 
 export const SPEC_FRAME_SIZES = [20, 60, 120] as const;
 

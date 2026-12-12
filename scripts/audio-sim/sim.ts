@@ -5,7 +5,7 @@
 
 import type { GgwaveModule } from "ggwave";
 import { BAND_PROTOCOLS, bandOf, framesOf, parseFrame, type PlannedSetting } from "../audio-spike/core";
-import { createModem, decodeWaveform } from "../audio-spike/gg";
+import { createModem, decodeWaveform } from "@cicada/transport-audio/modem";
 import { SOURCE_RATE, transmit, type Scenario } from "./channel";
 import { rms, rng } from "./dsp";
 

@@ -2,7 +2,7 @@
 // own ggwave module, so the 4-instance limit applies per worker (each job uses two).
 
 import { parentPort } from "node:worker_threads";
-import { loadGgwave } from "../audio-spike/gg";
+import { loadGgwave } from "@cicada/transport-audio/modem";
 import { simulateSetting, type SimJob } from "./sim";
 
 const gg = await loadGgwave();

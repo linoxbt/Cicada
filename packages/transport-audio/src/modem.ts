@@ -1,4 +1,5 @@
-// Typed wrapper around ggwave 0.4.0 for the spike. Works in Node (tests) and in the browser.
+/// <reference path="./ggwave.d.ts" />
+// Typed wrapper around ggwave 0.4.0. Works in Node (tests, the simulated room) and in the browser.
 // It enforces the rules that are easy to get wrong (SPEC §5, §11, A9):
 //  - copy encode/decode results at once: they are views into WebAssembly memory;
 //  - decoded payloads are signed Int8Array views: expose them as Uint8Array;
@@ -8,10 +9,9 @@
 //    fixed 1024-sample chunks decode nothing at 44.1 kHz (measured Dec 11);
 //  - at most 4 instances may be alive at once: a 5th init() aborts the whole WebAssembly
 //    module, unrecoverably (measured Dec 11), so we refuse it with a normal error instead.
-// Phase 4 promotes this file into packages/transport-audio.
 
 import factory, { type GgwaveInstance, type GgwaveModule, type GgwaveProtocolName } from "ggwave";
-import { GGWAVE_MAX_BYTES, type SpikeProtocol } from "./core";
+import { GGWAVE_MAX_BYTES, type Protocol } from "./protocols";
 
 let modulePromise: Promise<GgwaveModule> | null = null;
 
@@ -32,7 +32,7 @@ export function loadGgwave(): Promise<GgwaveModule> {
   return modulePromise;
 }
 
-const protocolKey = (p: SpikeProtocol): GgwaveProtocolName => `GGWAVE_PROTOCOL_${p}`;
+const protocolKey = (p: Protocol): GgwaveProtocolName => `GGWAVE_PROTOCOL_${p}`;
 
 /** Every protocol key on the enum; filters out the Emscripten `values` key. */
 export function allProtocolKeys(gg: GgwaveModule): GgwaveProtocolName[] {
@@ -44,7 +44,7 @@ export interface ModemOptions {
   sampleRate: number;
   dss: boolean;
   /** Protocols this instance decodes. Encoding works with any protocol. */
-  rxProtocols: readonly SpikeProtocol[];
+  rxProtocols: readonly Protocol[];
 }
 
 export interface Modem {
@@ -54,11 +54,11 @@ export interface Modem {
   /** Samples per decode() call at this sample rate; the capture worklet must post chunks of this size. */
   readonly captureChunk: number;
   /** Float32 samples at `sampleRate`, ready for an AudioBuffer. */
-  encode(payload: Uint8Array, protocol: SpikeProtocol, volume: number): Float32Array<ArrayBuffer>;
+  encode(payload: Uint8Array, protocol: Protocol, volume: number): Float32Array<ArrayBuffer>;
   /** Feed captured samples; returns a payload when one completes, else null. */
   decode(samples: Float32Array): Uint8Array | null;
   /** Exact airtime of one transmission of `payloadBytes` bytes, in ms (cached). */
-  airtimeMs(protocol: SpikeProtocol, payloadBytes: number): number;
+  airtimeMs(protocol: Protocol, payloadBytes: number): number;
   dispose(): void;
 }
 
@@ -89,7 +89,7 @@ export function createModem(gg: GgwaveModule, o: ModemOptions): Modem {
     if (disposed) throw new Error("modem disposed");
   };
 
-  const encode = (payload: Uint8Array, protocol: SpikeProtocol, volume: number): Float32Array<ArrayBuffer> => {
+  const encode = (payload: Uint8Array, protocol: Protocol, volume: number): Float32Array<ArrayBuffer> => {
     assertLive();
     if (payload.length === 0 || payload.length > GGWAVE_MAX_BYTES) {
       throw new RangeError(`payload must be 1..${GGWAVE_MAX_BYTES} bytes, got ${payload.length}`);
@@ -114,7 +114,7 @@ export function createModem(gg: GgwaveModule, o: ModemOptions): Modem {
       const copy = out.slice();
       return new Uint8Array(copy.buffer, copy.byteOffset, copy.length);
     },
-    airtimeMs(protocol: SpikeProtocol, payloadBytes: number): number {
+    airtimeMs(protocol: Protocol, payloadBytes: number): number {
       const key = `${protocol}:${payloadBytes}`;
       let ms = airtimeCache.get(key);
       if (ms === undefined) {

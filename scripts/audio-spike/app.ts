@@ -27,7 +27,8 @@ import {
   type SettingSummary,
   type SpikeProtocol,
 } from "./core";
-import { createModem, decodeWaveform, liveModems, loadGgwave, type Modem } from "./gg";
+import { createModem, decodeWaveform, liveModems, loadGgwave, type Modem } from "@cicada/transport-audio/modem";
+import { CAPTURE_WORKLET_URL } from "@cicada/transport-audio/worklet";
 
 const REQUESTED_SAMPLE_RATE = 48_000;
 const BUSY_RMS = 0.02;
@@ -346,7 +347,7 @@ async function startListening(): Promise<void> {
     const band = rxBand.value === "ultrasound" ? "ultrasound" : "audible";
     const pair = pairFor(c, band);
     if (!c.workletLoaded) {
-      await c.ctx.audioWorklet.addModule(new URL("./capture-worklet.js", import.meta.url));
+      await c.ctx.audioWorklet.addModule(CAPTURE_WORKLET_URL);
       c.workletLoaded = true;
     }
     // Browser voice processing destroys the tones: all three flags off (SPEC §11, mandatory).

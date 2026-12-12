@@ -4,7 +4,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import type { GgwaveModule } from "ggwave";
 import { planSweep, type SpikeProtocol } from "../audio-spike/core";
-import { loadGgwave } from "../audio-spike/gg";
+import { loadGgwave } from "@cicada/transport-audio/modem";
 import { TYPICAL_DEVICES, WEAK_DEVICES, type Scenario } from "./channel";
 import { buildStream, simulateSetting } from "./sim";
 

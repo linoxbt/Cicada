@@ -1,4 +1,4 @@
-// AudioWorklet for the audio spike (SPEC §11 "Receiving", step 2).
+// Capture AudioWorklet (SPEC §11 "Receiving", step 2), used by the audio transport and the spike.
 // Collects 128-sample render blocks from channel 0 into chunks of `chunk` samples and posts
 // each chunk (transferred, not copied) with its RMS level to the main thread, which feeds
 // ggwave. The chunk size comes from the modem: samplesPerFrame × rate / 48 kHz.

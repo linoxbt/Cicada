@@ -5,7 +5,7 @@
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { GgwaveModule } from "ggwave";
 import { BAND_PROTOCOLS, BINARY_FRAME_BYTES, GGWAVE_MAX_BYTES, PROTOCOLS, SPEC_FRAME_SIZES, bandOf, buildFrame, type SpikeHeader, type SpikeProtocol } from "./core";
-import { MAX_LIVE_MODEMS, allProtocolKeys, createModem, decodeWaveform, liveModems, loadGgwave, type Modem } from "./gg";
+import { MAX_LIVE_MODEMS, allProtocolKeys, createModem, decodeWaveform, liveModems, loadGgwave, type Modem } from "@cicada/transport-audio/modem";
 
 const SR = 48_000;
 let gg: GgwaveModule;

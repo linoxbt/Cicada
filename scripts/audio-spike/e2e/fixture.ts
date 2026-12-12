@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BAND_PROTOCOLS, framesOf, planSweep, type PlannedSetting } from "../core";
-import { createModem, loadGgwave } from "../gg";
+import { createModem, loadGgwave } from "@cicada/transport-audio/modem";
 import { encodeWav16, sequence } from "../wav";
 
 export const FIXTURE_WAV = fileURLToPath(new URL("./.artifacts/fake-mic.wav", import.meta.url));

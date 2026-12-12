@@ -37,6 +37,7 @@
     "@cicada/link": "workspace:*",
     "@cicada/protocol": "workspace:*",
     "@cicada/server": "workspace:*",
+    "@cicada/transport-audio": "workspace:*",
     "@openuidev/lang-core": "1.3.0",
     "@playwright/test": "1.63.0",
     "@types/node": "^26.6.12",

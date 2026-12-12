@@ -3,7 +3,7 @@
 //   pnpm spike:bench [framesPerCell=40]
 
 import { BAND_PROTOCOLS, PROTOCOLS, bandOf, buildFrame, parseFrame, protocolLabel, type Band } from "./core";
-import { createModem, decodeWaveform, loadGgwave } from "./gg";
+import { createModem, decodeWaveform, loadGgwave } from "@cicada/transport-audio/modem";
 
 const perCell = Number(process.argv[2] ?? 40);
 const SIZES = [20, 60, 100, 120, 140];

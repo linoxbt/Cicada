@@ -1,0 +1,27 @@
+{
+  "name": "@cicada/transport-audio",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The audio transport (SPEC \u00a711): ggwave frames through the speaker and microphone, busy detection and half-duplex turn-taking",
+  "exports": {
+    ".": "./src/index.ts",
+    "./config": "./src/config.ts",
+    "./modem": "./src/modem.ts",
+    "./web": "./src/webaudio.ts",
+    "./protocols": "./src/protocols.ts",
+    "./worklet": "./src/worklet.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@cicada/transport": "workspace:*",
+    "ggwave": "0.4.0"
+  },
+  "devDependencies": {
+    "@cicada/link": "workspace:*",
+    "@cicada/protocol": "workspace:*",
+    "@types/node": "^26.6.12"
+  }
+}
