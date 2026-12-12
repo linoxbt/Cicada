@@ -4,7 +4,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PROTOCOLS, framesOf, planSweep, type PlannedSetting } from "../core";
+import { BAND_PROTOCOLS, framesOf, planSweep, type PlannedSetting } from "../core";
 import { createModem, loadGgwave } from "../gg";
 import { encodeWav16, sequence } from "../wav";
 
@@ -23,8 +23,8 @@ export function fixturePlan(): PlannedSetting[] {
 
 export async function writeFixture(path = FIXTURE_WAV): Promise<{ path: string; frames: number; seconds: number }> {
   const gg = await loadGgwave();
-  const plain = createModem(gg, { sampleRate: RATE, dss: false, rxProtocols: PROTOCOLS });
-  const dss = createModem(gg, { sampleRate: RATE, dss: true, rxProtocols: PROTOCOLS });
+  const plain = createModem(gg, { sampleRate: RATE, dss: false, rxProtocols: BAND_PROTOCOLS.audible });
+  const dss = createModem(gg, { sampleRate: RATE, dss: true, rxProtocols: BAND_PROTOCOLS.audible });
   try {
     const clips = fixturePlan().flatMap((s) => framesOf(FIXTURE_RUN_ID, s).map((f) => (s.dss ? dss : plain).encode(f, s.protocol, s.volume)));
     const audio = sequence(clips, RATE, 150, 1000);

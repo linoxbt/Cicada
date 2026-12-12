@@ -27,16 +27,16 @@ test("self-test: every protocol × DSS × size round-trips inside the browser", 
   await page.click("#tab-selftest");
   await page.click("#st-run");
   const status = page.locator("#st-status");
-  await expect(status).toHaveAttribute("data-total", "24", { timeout: 60_000 });
+  await expect(status).toHaveAttribute("data-total", "48", { timeout: 120_000 });
   // Never a wrong decode; small frames always decode; at most a couple of large ones may drop.
   await expect(status).toHaveAttribute("data-wrong", "0");
   const rows = page.locator('[data-testid="st-row"]');
-  await expect(rows).toHaveCount(24);
+  await expect(rows).toHaveCount(48);
   for (const row of await rows.all()) {
     const [protocol, dss, bytes, result] = await row.locator("td").allTextContents();
     if (Number.parseInt(bytes ?? "0", 10) <= 60) expect(result, `${protocol} DSS ${dss} ${bytes} B`).toBe("exact");
   }
-  expect(Number(await status.getAttribute("data-ok"))).toBeGreaterThanOrEqual(22);
+  expect(Number(await status.getAttribute("data-ok"))).toBeGreaterThanOrEqual(44);
   await expect(page.locator("#env-rate")).toHaveText("48000 Hz");
 });
 
@@ -92,4 +92,29 @@ test("send: a two-frame sweep plays to the end and logs what was sent", async ({
   let text = "";
   for await (const chunk of await (await download).createReadStream()) text += String(chunk);
   expect(text.trim().split(/\r?\n/)).toHaveLength(3);
+});
+
+test("ultrasound: the fallback band listens and sends without touching the audible receiver", async ({ page }) => {
+  for (const p of ["ULTRASOUND_NORMAL", "ULTRASOUND_FAST", "ULTRASOUND_FASTEST"]) {
+    await expect(page.locator(`input[name="tx-protocol"][value="${p}"]`)).not.toBeChecked(); // opt-in only
+  }
+  await page.selectOption("#rx-band", "ultrasound");
+  await page.click("#rx-start");
+  await expect(page.locator("#rx-status")).toContainText("Listening (ultrasound)", { timeout: 15_000 });
+  await expect(page.locator("#rx-band")).toBeDisabled();
+  // Both bands' modem pairs are now live: ggwave's limit of four, and no more.
+  await expect(page.locator("#env-gg")).toContainText("4 instances");
+  await page.click("#rx-stop");
+  await expect(page.locator("#rx-band")).toBeEnabled();
+
+  await page.click("#tab-send");
+  for (const box of await page.locator('input[name="tx-protocol"], input[name="tx-size"]').all()) await box.uncheck();
+  await page.check('input[name="tx-protocol"][value="ULTRASOUND_FASTEST"]');
+  await page.check('input[name="tx-size"][value="20"]');
+  await page.uncheck("#tx-binary");
+  await page.fill("#tx-frames", "1");
+  await page.fill("#tx-pause", "0");
+  await page.click("#tx-start");
+  await expect(page.locator("#tx-status")).toContainText("Done", { timeout: 20_000 });
+  await expect(page.locator("#tx-log")).toContainText("ultra fastest 20 B");
 });

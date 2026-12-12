@@ -4,13 +4,15 @@
 
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { GgwaveModule } from "ggwave";
-import { BINARY_FRAME_BYTES, GGWAVE_MAX_BYTES, PROTOCOLS, SPEC_FRAME_SIZES, buildFrame, type SpikeHeader, type SpikeProtocol } from "./core";
+import { BAND_PROTOCOLS, BINARY_FRAME_BYTES, GGWAVE_MAX_BYTES, PROTOCOLS, SPEC_FRAME_SIZES, bandOf, buildFrame, type SpikeHeader, type SpikeProtocol } from "./core";
 import { MAX_LIVE_MODEMS, allProtocolKeys, createModem, decodeWaveform, liveModems, loadGgwave, type Modem } from "./gg";
 
 const SR = 48_000;
 let gg: GgwaveModule;
 const modems: Modem[] = [];
-const modem = (dss: boolean, rx: readonly SpikeProtocol[] = PROTOCOLS) => {
+// Receivers listen to one band, as the spike page and Cicada do (listening to all six
+// protocols costs ggwave reliability: BENCHMARKS.md §4).
+const modem = (dss: boolean, rx: readonly SpikeProtocol[] = BAND_PROTOCOLS.audible) => {
   const m = createModem(gg, { sampleRate: SR, dss, rxProtocols: rx });
   modems.push(m);
   return m;
@@ -40,7 +42,7 @@ describe("ggwave bindings", () => {
   for (const dss of [false, true]) {
     for (const protocol of PROTOCOLS) {
       it(`round-trips spike frames: ${protocol}${dss ? " + DSS" : ""}`, () => {
-        const m = modem(dss);
+        const m = modem(dss, BAND_PROTOCOLS[bandOf(protocol)]);
         for (const size of [...SPEC_FRAME_SIZES, GGWAVE_MAX_BYTES]) {
           const trials = 12;
           let decoded = 0;
@@ -107,13 +109,16 @@ describe("ggwave bindings", () => {
   });
 
   it("decodes at a 44.1 kHz capture rate when fed rate-scaled chunks", () => {
-    const m = createModem(gg, { sampleRate: 44_100, dss: false, rxProtocols: PROTOCOLS });
-    modems.push(m);
-    expect(m.captureChunk).toBe(941);
     for (const protocol of PROTOCOLS) {
-      const frame = buildFrame(header({ protocol }), 60);
-      const got = decodeWaveform(m, m.encode(frame, protocol, 25));
-      expect(got.map((g) => Array.from(g))).toEqual([Array.from(frame)]);
+      const m = createModem(gg, { sampleRate: 44_100, dss: false, rxProtocols: BAND_PROTOCOLS[bandOf(protocol)] });
+      try {
+        expect(m.captureChunk).toBe(941);
+        const frame = buildFrame(header({ protocol }), 60);
+        const got = decodeWaveform(m, m.encode(frame, protocol, 25));
+        expect(got.map((g) => Array.from(g)), protocol).toEqual([Array.from(frame)]);
+      } finally {
+        m.dispose(); // six protocols would pass ggwave's 4-instance limit
+      }
     }
   });
 

@@ -11,7 +11,8 @@
 //   byte 2      settingId       index into the sweep plan
 //   byte 3      index           frame number within the setting
 //   byte 4      count           frames sent for this setting
-//   byte 5      flags           bits 0-1 protocol, bit 2 DSS, bit 3 kind (0 random, 1 binary)
+//   byte 5      flags           bits 0-2 protocol (index into PROTOCOLS), bit 3 DSS,
+//                               bit 4 kind (0 random, 1 binary), bits 5-7 zero
 //   byte 6      volume          1-100
 //   byte 7      gap             inter-frame gap in units of 10 ms
 //   8 … n-2     payload         random: PRNG(runId, settingId, index); binary: 128 sequential byte values
@@ -28,8 +29,34 @@ export const MIN_FRAME_BYTES = HEADER_BYTES + 1 + CRC_BYTES;
 export const BINARY_PAYLOAD_BYTES = 128;
 export const BINARY_FRAME_BYTES = HEADER_BYTES + BINARY_PAYLOAD_BYTES + CRC_BYTES;
 
-export const PROTOCOLS = ["AUDIBLE_NORMAL", "AUDIBLE_FAST", "AUDIBLE_FASTEST"] as const;
+export const AUDIBLE_PROTOCOLS = ["AUDIBLE_NORMAL", "AUDIBLE_FAST", "AUDIBLE_FASTEST"] as const;
+/** Gate A's fallback (SPEC §17): the same modulation above most speech and room noise. */
+export const ULTRASOUND_PROTOCOLS = ["ULTRASOUND_NORMAL", "ULTRASOUND_FAST", "ULTRASOUND_FASTEST"] as const;
+/** Order matters: a protocol's index here is what the frame's flags carry. */
+export const PROTOCOLS = [...AUDIBLE_PROTOCOLS, ...ULTRASOUND_PROTOCOLS] as const;
+
+/**
+ * A receiver listens to one band. Listening to both costs reliability: with no air, 36 of 1,920
+ * frames were lost listening to all six protocols against 27 listening to one band, the same as
+ * listening to the single protocol under test (Dec 12). Production listens to one protocol.
+ */
+export type Band = "audible" | "ultrasound";
+export const BAND_PROTOCOLS: Readonly<Record<Band, readonly SpikeProtocol[]>> = {
+  audible: AUDIBLE_PROTOCOLS,
+  ultrasound: ULTRASOUND_PROTOCOLS,
+};
+export const bandOf = (p: SpikeProtocol): Band => (p.startsWith("ULTRASOUND_") ? "ultrasound" : "audible");
 export type SpikeProtocol = (typeof PROTOCOLS)[number];
+
+const FLAG_PROTOCOL = 0x07;
+const FLAG_DSS = 0x08;
+const FLAG_BINARY = 0x10;
+const FLAG_RESERVED = 0xe0;
+
+/** Short label for tables and logs: "fast", "ultra fast". */
+export function protocolLabel(p: SpikeProtocol): string {
+  return p.replace("AUDIBLE_", "").replace("ULTRASOUND_", "ultra ").toLowerCase();
+}
 
 export const SPEC_FRAME_SIZES = [20, 60, 120] as const;
 
@@ -125,7 +152,7 @@ export function buildFrame(h: SpikeHeader, frameBytes: number): Uint8Array {
   f[2] = h.settingId;
   f[3] = h.index;
   f[4] = h.count;
-  f[5] = PROTOCOLS.indexOf(h.protocol) | (h.dss ? 0x04 : 0) | (h.kind === "binary" ? 0x08 : 0);
+  f[5] = PROTOCOLS.indexOf(h.protocol) | (h.dss ? FLAG_DSS : 0) | (h.kind === "binary" ? FLAG_BINARY : 0);
   f[6] = h.volume;
   f[7] = Math.round(h.gapMs / 10);
   f.set(expectedPayload(h, frameBytes - HEADER_BYTES - CRC_BYTES), HEADER_BYTES);
@@ -146,11 +173,11 @@ export function parseFrame(bytes: Uint8Array): ParsedFrame {
   if (crc8(bytes, 0, n - 1) !== bytes[n - 1]) return { ok: false, reason: "crc", frameBytes: n };
   if (bytes[0] !== MAGIC) return { ok: false, reason: "magic", frameBytes: n };
   const flags = bytes[5] as number;
-  const protocol = PROTOCOLS[flags & 0x03];
+  const protocol = PROTOCOLS[flags & FLAG_PROTOCOL];
   const count = bytes[4] as number;
   const index = bytes[3] as number;
-  const kind: FrameKind = flags & 0x08 ? "binary" : "random";
-  if (!protocol || count === 0 || index >= count || (flags & 0xf0) !== 0) return { ok: false, reason: "fields", frameBytes: n };
+  const kind: FrameKind = flags & FLAG_BINARY ? "binary" : "random";
+  if (!protocol || count === 0 || index >= count || (flags & FLAG_RESERVED) !== 0) return { ok: false, reason: "fields", frameBytes: n };
   if (kind === "binary" && (n !== BINARY_FRAME_BYTES || count !== 2)) return { ok: false, reason: "fields", frameBytes: n };
   const header: SpikeHeader = {
     runId: bytes[1] as number,
@@ -158,7 +185,7 @@ export function parseFrame(bytes: Uint8Array): ParsedFrame {
     index,
     count,
     protocol,
-    dss: (flags & 0x04) !== 0,
+    dss: (flags & FLAG_DSS) !== 0,
     kind,
     volume: bytes[6] as number,
     gapMs: (bytes[7] as number) * 10,

@@ -7,8 +7,12 @@
 import type { GgwaveModule } from "ggwave";
 import {
   BINARY_FRAME_BYTES,
+  BAND_PROTOCOLS,
   PROTOCOLS,
   ReceiverStats,
+  bandOf,
+  protocolLabel,
+  type Band,
   bestSetting,
   buildFrame,
   framesCsv,
@@ -48,7 +52,6 @@ function cell(text: string, cls?: string): HTMLTableCellElement {
 }
 
 const fmt = (v: number | null, digits = 1) => (v === null ? "–" : v.toFixed(digits));
-const shortProtocol = (p: SpikeProtocol) => p.replace("AUDIBLE_", "").toLowerCase();
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 function download(name: string, text: string): void {
@@ -116,13 +119,35 @@ for (const el of [lblDevice, lblDistance, lblRoom]) {
 // ---------------------------------------------------------------------------
 // Audio core: created lazily from the first user gesture (browsers block audio before one).
 
+/** A plain and a DSS modem listening to one band. Both decode every chunk, so the receiver
+ *  needs no DSS setting; both also encode. Two bands × two = ggwave's 4-instance limit. */
+interface ModemPair {
+  plain: Modem;
+  dss: Modem;
+}
+
 interface AudioCore {
   ctx: AudioContext;
   gg: GgwaveModule;
-  plain: Modem;
-  dss: Modem;
+  pairs: Partial<Record<Band, ModemPair>>;
   workletLoaded: boolean;
 }
+
+function pairFor(c: AudioCore, band: Band): ModemPair {
+  let p = c.pairs[band];
+  if (!p) {
+    const opts = { sampleRate: c.ctx.sampleRate, rxProtocols: BAND_PROTOCOLS[band] };
+    p = { plain: createModem(c.gg, { ...opts, dss: false }), dss: createModem(c.gg, { ...opts, dss: true }) };
+    c.pairs[band] = p;
+    $("env-gg").textContent = `ready · chunk ${p.plain.captureChunk} · ${liveModems(c.gg)} instances`;
+  }
+  return p;
+}
+
+const modemFor = (c: AudioCore, protocol: SpikeProtocol, dss: boolean): Modem => {
+  const p = pairFor(c, bandOf(protocol));
+  return dss ? p.dss : p.plain;
+};
 
 let corePromise: Promise<AudioCore> | null = null;
 
@@ -134,14 +159,11 @@ function ensureAudio(): Promise<AudioCore> {
       if (ctx.state === "suspended") await ctx.resume();
       $("env-gg").textContent = "loading…";
       const gg = await loadGgwave();
-      // Two decoders (plain and DSS) listen to every chunk, so the receiver needs no settings.
-      // They also encode. 2 of ggwave's 4 allowed live instances.
-      const plain = createModem(gg, { sampleRate: ctx.sampleRate, dss: false, rxProtocols: PROTOCOLS });
-      const dss = createModem(gg, { sampleRate: ctx.sampleRate, dss: true, rxProtocols: PROTOCOLS });
       $("env-rate").textContent =
         `${ctx.sampleRate} Hz` + (ctx.sampleRate === REQUESTED_SAMPLE_RATE ? "" : ` (asked for ${REQUESTED_SAMPLE_RATE})`);
-      $("env-gg").textContent = `ready · chunk ${plain.captureChunk} · ${liveModems(gg)} instances`;
-      return { ctx, gg, plain, dss, workletLoaded: false };
+      const c: AudioCore = { ctx, gg, pairs: {}, workletLoaded: false };
+      pairFor(c, "audible");
+      return c;
     })().catch((err: unknown) => {
       corePromise = null;
       void ctx.close();
@@ -176,12 +198,14 @@ function setMode(next: Mode): void {
   $<HTMLButtonElement>("tx-start").disabled = next !== "idle";
   $<HTMLButtonElement>("tx-stop").disabled = next !== "sending";
   $<HTMLButtonElement>("st-run").disabled = next !== "idle";
+  rxBand.disabled = next !== "idle";
 }
 
 // ---------------------------------------------------------------------------
 // Receive
 
 const stats = new ReceiverStats();
+const rxBand = $<HTMLSelectElement>("rx-band");
 const rxStatus = $("rx-status");
 const rxMeter = $("rx-meter");
 const rxMeterBar = rxMeter.firstElementChild as HTMLElement;
@@ -203,7 +227,7 @@ let rx: RxSession | null = null;
 let core: AudioCore | null = null;
 
 function airtimeFor(protocol: SpikeProtocol, frameBytes: number): number | null {
-  return core ? core.plain.airtimeMs(protocol, frameBytes) : null;
+  return core ? modemFor(core, protocol, false).airtimeMs(protocol, frameBytes) : null;
 }
 
 function renderSummary(): void {
@@ -219,7 +243,7 @@ function renderSummary(): void {
       const good = r.successRate >= 0.95;
       tr.append(
         cell(`${r.runId}:${r.settingId}${r.kind === "binary" ? " 0-255" : ""}`),
-        cell(shortProtocol(r.protocol)),
+        cell(protocolLabel(r.protocol)),
         cell(r.dss ? "on" : "off"),
         cell(String(r.frameBytes)),
         cell(String(r.volume)),
@@ -235,7 +259,7 @@ function renderSummary(): void {
   );
   const best = bestSetting(rows);
   $("rx-best").textContent = best
-    ? `Best at ≥95%: ${shortProtocol(best.protocol)}, ${best.frameBytes} B, DSS ${best.dss ? "on" : "off"}, vol ${best.volume} → ${fmt(best.effectiveBytesPerSec)} B/s effective`
+    ? `Best at ≥95%: ${protocolLabel(best.protocol)}, ${best.frameBytes} B, DSS ${best.dss ? "on" : "off"}, vol ${best.volume} → ${fmt(best.effectiveBytesPerSec)} B/s effective`
     : rows.length
       ? "No setting at ≥95% success yet."
       : "";
@@ -272,7 +296,7 @@ document.addEventListener("visibilitychange", () => {
   }
 });
 
-function onChunk(session: RxSession, c: AudioCore, samples: Float32Array, rms: number): void {
+function onChunk(session: RxSession, pair: ModemPair, samples: Float32Array, rms: number): void {
   const now = performance.now();
   rxMeterBar.style.width = `${Math.min(100, Math.sqrt(rms) * 220)}%`;
   if (rms > BUSY_RMS) {
@@ -290,9 +314,9 @@ function onChunk(session: RxSession, c: AudioCore, samples: Float32Array, rms: n
   // Both decoders see every chunk; record what completed together so a valid frame from one
   // explains the scrambled copy from the other.
   const decodes: { decoder: Decoder; bytes: Uint8Array }[] = [];
-  const plainBytes = c.plain.decode(samples);
+  const plainBytes = pair.plain.decode(samples);
   if (plainBytes) decodes.push({ decoder: "plain", bytes: plainBytes });
-  const dssBytes = c.dss.decode(samples);
+  const dssBytes = pair.dss.decode(samples);
   if (dssBytes) decodes.push({ decoder: "dss", bytes: dssBytes });
   if (decodes.length === 0) return;
   const recorded = stats.recordChunk(decodes, now - session.t0);
@@ -301,7 +325,7 @@ function onChunk(session: RxSession, c: AudioCore, samples: Float32Array, rms: n
     if (f.header) {
       const h = f.header;
       rxStatus.textContent =
-        `Frame ${h.index + 1}/${h.count} · ${shortProtocol(h.protocol)} ${f.frameBytes} B` +
+        `Frame ${h.index + 1}/${h.count} · ${protocolLabel(h.protocol)} ${f.frameBytes} B` +
         `${h.dss ? " DSS" : ""} · ${f.duplicate ? "duplicate" : f.exact ? "exact" : "CRC ok, payload differs"}`;
       rxStatus.className = "status live";
     } else {
@@ -319,6 +343,8 @@ async function startListening(): Promise<void> {
   try {
     const c = await ensureAudio();
     core = c;
+    const band = rxBand.value === "ultrasound" ? "ultrasound" : "audible";
+    const pair = pairFor(c, band);
     if (!c.workletLoaded) {
       await c.ctx.audioWorklet.addModule(new URL("./capture-worklet.js", import.meta.url));
       c.workletLoaded = true;
@@ -333,7 +359,7 @@ async function startListening(): Promise<void> {
       numberOfOutputs: 1,
       channelCount: 1,
       channelCountMode: "explicit",
-      processorOptions: { chunk: c.plain.captureChunk },
+      processorOptions: { chunk: pair.plain.captureChunk },
     });
     // A silent path to the destination keeps the graph pulling the worklet on every browser.
     const sink = c.ctx.createGain();
@@ -343,12 +369,12 @@ async function startListening(): Promise<void> {
       stream, source, node, sink, wake: await requestWakeLock(), t0: performance.now(), loudChunks: 0, lastLoudAt: 0, busy: false,
     };
     node.port.onmessage = (e: MessageEvent<{ samples: Float32Array; rms: number }>) => {
-      if (rx === session) onChunk(session, c, e.data.samples, e.data.rms);
+      if (rx === session) onChunk(session, pair, e.data.samples, e.data.rms);
     };
     rx = session;
     const track = stream.getAudioTracks()[0];
     const s = track?.getSettings();
-    rxStatus.textContent = `Listening · ${track?.label || "microphone"}${s?.sampleRate ? ` · ${s.sampleRate} Hz` : ""}`;
+    rxStatus.textContent = `Listening (${band}) · ${track?.label || "microphone"}${s?.sampleRate ? ` · ${s.sampleRate} Hz` : ""}`;
     rxStatus.className = "status live";
   } catch (err) {
     stopListening();
@@ -462,7 +488,7 @@ function play(ctx: AudioContext, samples: Float32Array<ArrayBuffer>, signal: Abo
 }
 
 function estimateMs(c: AudioCore, cfg: SweepConfig): number {
-  return cfg.plan.reduce((t, s) => t + s.count * (c.plain.airtimeMs(s.protocol, s.frameBytes) + s.gapMs), 0) + cfg.pauseMs * Math.max(0, cfg.plan.length - 1);
+  return cfg.plan.reduce((t, s) => t + s.count * (modemFor(c, s.protocol, false).airtimeMs(s.protocol, s.frameBytes) + s.gapMs), 0) + cfg.pauseMs * Math.max(0, cfg.plan.length - 1);
 }
 
 const fmtDuration = (ms: number) => `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`;
@@ -487,19 +513,19 @@ async function startSweep(): Promise<void> {
     const t0 = performance.now();
     let n = 0;
     for (const [i, s] of cfg.plan.entries()) {
-      const modem = s.dss ? c.dss : c.plain;
+      const modem = modemFor(c, s.protocol, s.dss);
       const airtimeMs = modem.airtimeMs(s.protocol, s.frameBytes);
       for (const [index, frame] of framesOf(cfg.runId, s).entries()) {
         if (abort.signal.aborted) return;
         txStatus.textContent =
-          `Setting ${i + 1}/${cfg.plan.length} · ${shortProtocol(s.protocol)} ${s.kind === "binary" ? "0-255 pair" : `${s.frameBytes} B`}` +
+          `Setting ${i + 1}/${cfg.plan.length} · ${protocolLabel(s.protocol)} ${s.kind === "binary" ? "0-255 pair" : `${s.frameBytes} B`}` +
           `${s.dss ? " DSS" : ""} · frame ${index + 1}/${s.count} · ${++n}/${total}`;
         txStatus.className = "status live";
         const tMs = performance.now() - t0;
         await play(c.ctx, modem.encode(frame, s.protocol, s.volume), abort.signal);
         if (abort.signal.aborted) return;
         sent.push({ tMs, runId: cfg.runId, settingId: s.settingId, index, protocol: s.protocol, dss: s.dss, kind: s.kind, frameBytes: s.frameBytes, volume: s.volume, airtimeMs });
-        logLine(`${(tMs / 1000).toFixed(1)}s  #${cfg.runId}:${s.settingId}.${index}  ${shortProtocol(s.protocol)} ${s.frameBytes} B${s.dss ? " DSS" : ""}  air ${airtimeMs.toFixed(0)} ms`);
+        logLine(`${(tMs / 1000).toFixed(1)}s  #${cfg.runId}:${s.settingId}.${index}  ${protocolLabel(s.protocol)} ${s.frameBytes} B${s.dss ? " DSS" : ""}  air ${airtimeMs.toFixed(0)} ms`);
         await sleep(s.gapMs);
       }
       if (i < cfg.plan.length - 1) await sleep(cfg.pauseMs);
@@ -542,15 +568,15 @@ async function runSelfTest(): Promise<void> {
     let wrong = 0;
     const runId = 200;
     for (const dss of [false, true]) {
-      const m = dss ? c.dss : c.plain;
       for (const protocol of PROTOCOLS) {
+        const m = modemFor(c, protocol, dss);
         for (const size of [20, 60, 120, BINARY_FRAME_BYTES]) {
           const binary = size === BINARY_FRAME_BYTES;
           const frame = buildFrame(
             { runId, settingId: size, index: 0, count: binary ? 2 : 1, protocol, dss, kind: binary ? "binary" : "random", volume: 25, gapMs: 150 },
             size,
           );
-          status.textContent = `Testing ${shortProtocol(protocol)} ${size} B${dss ? " DSS" : ""}…`;
+          status.textContent = `Testing ${protocolLabel(protocol)} ${size} B${dss ? " DSS" : ""}…`;
           await sleep(0); // let the status paint
           const got = decodeWaveform(m, m.encode(frame, protocol, 25));
           const exact = got.length === 1 && got[0]!.length === frame.length && got[0]!.every((b, i) => b === frame[i]);
@@ -562,7 +588,7 @@ async function runSelfTest(): Promise<void> {
           tr.dataset.testid = "st-row";
           tr.dataset.result = result;
           tr.append(
-            cell(shortProtocol(protocol)),
+            cell(protocolLabel(protocol)),
             cell(dss ? "on" : "off"),
             cell(binary ? `${size} (0-255)` : String(size)),
             cell(result, exact ? "good" : "bad"),

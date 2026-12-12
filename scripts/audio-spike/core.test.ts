@@ -6,6 +6,8 @@ import {
   MIN_FRAME_BYTES,
   PROTOCOLS,
   ReceiverStats,
+  ULTRASOUND_PROTOCOLS,
+  protocolLabel,
   SPEC_FRAME_SIZES,
   bestSetting,
   buildFrame,
@@ -107,6 +109,29 @@ describe("spike frames", () => {
     expect(() => buildFrame(header({ kind: "binary", count: 2 }), 60)).toThrow(RangeError);
   });
 
+  it("lays out the flags byte: bits 0-2 protocol, bit 3 DSS, bit 4 binary", () => {
+    expect(buildFrame(header({ protocol: "AUDIBLE_NORMAL" }), 20)[5]).toBe(0x00);
+    expect(buildFrame(header({ protocol: "ULTRASOUND_FASTEST", dss: true }), 20)[5]).toBe(0x05 | 0x08);
+    expect(buildFrame(header({ protocol: "ULTRASOUND_NORMAL", kind: "binary", count: 2 }), BINARY_FRAME_BYTES)[5]).toBe(0x03 | 0x10);
+    for (const protocol of ULTRASOUND_PROTOCOLS) {
+      expect(parseFrame(buildFrame(header({ protocol, dss: true }), 60))).toMatchObject({ ok: true, exact: true, header: { protocol, dss: true } });
+    }
+  });
+
+  it("rejects protocol indices past the list and set reserved bits", () => {
+    for (const flags of [0x06, 0x07, 0x20, 0x80]) {
+      const f = buildFrame(header(), 20);
+      f[5] = flags;
+      f[f.length - 1] = crc8(f, 0, f.length - 1);
+      expect(parseFrame(f), `flags ${flags}`).toMatchObject({ ok: false, reason: "fields" });
+    }
+  });
+
+  it("labels protocols briefly", () => {
+    expect(protocolLabel("AUDIBLE_FAST")).toBe("fast");
+    expect(protocolLabel("ULTRASOUND_FASTEST")).toBe("ultra fastest");
+  });
+
   it("flags a CRC-valid frame whose payload is not the expected one", () => {
     const f = buildFrame(header(), 60);
     f[HEADER_BYTES] = (f[HEADER_BYTES] as number) ^ 1;
@@ -120,7 +145,7 @@ describe("planSweep", () => {
 
   it("plans protocols × sizes plus one binary pair per protocol, with unique ids", () => {
     const plan = planSweep(base);
-    expect(plan).toHaveLength(3 * 3 + 3);
+    expect(plan).toHaveLength(PROTOCOLS.length * SPEC_FRAME_SIZES.length + PROTOCOLS.length);
     expect(new Set(plan.map((s) => s.settingId)).size).toBe(plan.length);
     expect(plan.filter((s) => s.kind === "binary").every((s) => s.count === 2 && s.frameBytes === BINARY_FRAME_BYTES)).toBe(true);
     expect(framesOf(9, plan[0]!)).toHaveLength(20);

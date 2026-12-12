@@ -26,24 +26,37 @@ The ceiling at 100% success with the 150 ms gap is `bytes / (airtime + 150 ms)`,
 | FAST | 8.9 | 13.2 | 14.8 |
 | FASTEST | 13.0 | 22.3 | 26.8 |
 
+The ultrasound protocols (`ULTRASOUND_NORMAL`, `_FAST`, `_FASTEST`) have exactly the same airtimes as their audible counterparts: the same frame structure, moved to a higher band. Choosing ultrasound costs no speed.
+
 Every transmission has a fixed cost of about 0.8–1.1 s (the 1 B column). The spec's 9-statement first screen (143 B in total) therefore takes about 22 s on FAST, so one statement per frame stays (A1). At 20 B, NORMAL cannot reach Gate A's 8 B/s even at 100% success.
 
 ## 2. No-air baseline (ggwave alone)
 
-Encode followed by decode in Node, with no speaker, microphone or room, so every loss here comes from ggwave itself. Each cell is 40 seeded random frames, and the table shows frames not decoded. Reproduce with `pnpm spike:bench 40` (Dec 12).
+Encode followed by decode in Node, with no speaker, microphone or room, so every loss here comes from ggwave itself. Each receiver listens to its own band only, as the spike page and Cicada do. Each cell is 40 seeded random frames, and the table shows frames not decoded. Reproduce with `pnpm spike:bench 40` (Dec 12).
 
 | protocol | DSS | 20 B | 60 B | 100 B | 120 B | 140 B |
 |---|---|---|---|---|---|---|
 | NORMAL | off | 0 | 0 | 1/40 | 1/40 | 1/40 |
-| NORMAL | on | 0 | 0 | 0 | 1/40 | 1/40 |
+| NORMAL | on | 0 | 1/40 | 1/40 | 1/40 | 1/40 |
 | FAST | off | 0 | 0 | 0 | 1/40 | 2/40 |
-| FAST | on | 0 | 0 | 0 | 1/40 | 2/40 |
+| FAST | on | 0 | 0 | 0 | 1/40 | 1/40 |
 | FASTEST | off | 0 | 0 | 0 | 0 | 0 |
 | FASTEST | on | 0 | 0 | 0 | 0 | 0 |
+| ULTRASOUND_NORMAL | off | 0 | 0 | 1/40 | 2/40 | 2/40 |
+| ULTRASOUND_NORMAL | on | 0 | 0 | 1/40 | 2/40 | 0 |
+| ULTRASOUND_FAST | off | 0 | 0 | 1/40 | 2/40 | 2/40 |
+| ULTRASOUND_FAST | on | 0 | 0 | 0 | 2/40 | 0 |
+| ULTRASOUND_FASTEST | off | 0 | 0 | 0 | 0 | 0 |
+| ULTRASOUND_FASTEST | on | 0 | 0 | 0 | 0 | 0 |
 
-Wrong decodes: 0. When ggwave fails, it returns nothing rather than wrong bytes.
+Wrong decodes: 0 out of 2,400 frames. When ggwave fails, it returns nothing rather than wrong bytes.
 
-**Effect on Gate A.** NORMAL and FAST lose about 1 frame in 40 above 60 B even in a perfect channel, which is already 2.5% of a 95% budget. That points `FRAME_MAX` towards 60 B unless the over-the-air results show otherwise.
+The losses depend on the payload, not only its size: an earlier run with different random bytes lost nothing at NORMAL + DSS, 60 B. Read each cell as "about 0–5%", not as an exact rate.
+
+**Effect on Gate A.**
+- NORMAL and FAST, in both bands, lose up to 1 frame in 20 above 60 B even in a perfect channel. That is already up to half of a 95% budget, so `FRAME_MAX` points towards 60 B unless the over-the-air results show otherwise.
+- FASTEST lost nothing in either band at any size.
+- Ultrasound behaves like audible in software. Whether laptop speakers and phone microphones reproduce it well enough is a hardware question that only the over-the-air test answers.
 
 ## 3. Over the air (Gate A)
 
@@ -62,6 +75,12 @@ Wrong decodes: 0. When ggwave fails, it returns nothing rather than wrong bytes.
    - 1 m, quiet, DSS off: full sweep
    - 1 m, quiet, DSS on: full sweep
    - the best two settings from those runs only, at 0.5 m quiet, at 2 m quiet, and at 1 m with background talk (a few minutes each)
+9. Only if no audible setting reaches 95% at 1 m (the Dec 13 retry, SPEC §21):
+   - Phone: set **Listen for** to **Ultrasound** before **Start listening**. The receiver hears one band at a time.
+   - Laptop: on **Send**, tick the three **Ultra** protocols and untick the audible ones. They are off by default.
+   - Repeat the two 1 m runs (DSS off, then on). Ultrasound is inaudible, so check that the phone's level meter moves before trusting a run with no frames.
+   - Many laptop speakers and some phone microphones roll off above 15 kHz. A run where the phone hears no frames at all means the hardware can't carry the band, not that the settings are wrong.
+10. Turn the CSVs into the verdict with `pnpm spike:report` (below).
 
 What to expect on the phone:
 - The receiver runs a plain decoder and a DSS decoder side by side, so it needs no settings.
@@ -88,6 +107,7 @@ Found while building the spike, Dec 11–12, in Node and headless Chromium:
 - **DSS mismatch.** A decoder in the wrong DSS mode turns almost every frame into scrambled bytes of the right length, and ggwave's own error correction accepts them (180 cross-mode trials: 177 scrambled, 3 not decoded). Only the CRC-8 stops them, and it lets about 1 in 256 through. The production receiver must run exactly one decoder, in the DSS mode fixed by `CICADA_PROTOCOL`.
 - **Signed output.** `decode()` returns a signed `Int8Array`, so the wrapper views it as `Uint8Array`.
 - **No length check.** `encode()` accepts more than 140 bytes without an error, so the wrapper enforces the limit.
+- **Listen to one band.** Each extra protocol a decoder listens for costs reliability. Frames lost in no-air runs (60–140 B, 1,920 frames): listening to the sending protocol only, 27; to its band (three protocols), 27; to all six protocols, 36. So each receiver listens to one band, and the spike page has a band selector. With two bands, a plain and a DSS decoder each, the page uses exactly ggwave's limit of four instances.
 
 ## 5. Test coverage
 

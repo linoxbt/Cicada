@@ -85,6 +85,12 @@
       <section class="panel" id="panel-receive" role="tabpanel">
         <h2>Receive</h2>
         <div class="row">
+          <label>Listen for
+            <select id="rx-band">
+              <option value="audible" selected>Audible</option>
+              <option value="ultrasound">Ultrasound</option>
+            </select>
+          </label>
           <button class="primary" id="rx-start">Start listening</button>
           <button id="rx-stop" disabled>Stop</button>
           <button id="rx-reset">Clear results</button>
@@ -114,6 +120,9 @@
             <label class="check"><input type="checkbox" name="tx-protocol" value="AUDIBLE_NORMAL" checked />Normal</label>
             <label class="check"><input type="checkbox" name="tx-protocol" value="AUDIBLE_FAST" checked />Fast</label>
             <label class="check"><input type="checkbox" name="tx-protocol" value="AUDIBLE_FASTEST" checked />Fastest</label>
+            <label class="check"><input type="checkbox" name="tx-protocol" value="ULTRASOUND_NORMAL" />Ultra normal</label>
+            <label class="check"><input type="checkbox" name="tx-protocol" value="ULTRASOUND_FAST" />Ultra fast</label>
+            <label class="check"><input type="checkbox" name="tx-protocol" value="ULTRASOUND_FASTEST" />Ultra fastest</label>
           </fieldset>
           <fieldset><legend>Frame bytes</legend>
             <label class="check"><input type="checkbox" name="tx-size" value="20" checked />20</label>
