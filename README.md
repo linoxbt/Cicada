@@ -38,7 +38,9 @@ pnpm bench:models --models a,b,c --runs 3        # screening; then --runs 10 on 
 ```sh
 pnpm corpus:gen --model <id>   # 30 corpus programs from Nebius (or --from-spec for the stand-in)
 pnpm corpus:json               # return-path JSON samples from those programs
-pnpm dict:build                # codec A dictionary; --check verifies the committed one
+pnpm dict:build                # codec A and JSON-baseline dictionaries; --check verifies the committed ones
+pnpm dict:freeze               # Dec 16: freeze the dictionary under its dictId (a later change needs a new dictId)
+pnpm bench                     # bytes per screen: OpenUI raw and codec A against Thesys C1 JSON, raw and deflated
 ```
 
 ## The apps over simulated air (Phase 3)
@@ -78,5 +80,5 @@ pnpm gate:c          # Gate C in the simulated room: first screen at 1 m, plus o
 ```sh
 pnpm typecheck
 pnpm test           # unit tests: spike, simulator, library, server, protocol, corpus and dictionary
-pnpm test:e2e       # Chromium: the spike and the phone with a fake microphone, and Gate B (console and phone in two tabs)
+pnpm test:e2e       # Chromium: the spike and the phone with a fake microphone; Gate B (console and phone in two tabs), the byte HUDs against pnpm bench, and a phone reload
 ```

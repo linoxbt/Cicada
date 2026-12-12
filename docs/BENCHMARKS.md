@@ -571,6 +571,10 @@ Found while building the spike, Dec 11–12, in Node and headless Chromium:
 | Unit and property tests, all packages (Dec 12, end of Phase 4): adds the audio transport (modem, busy detection, the transport over a perfect wire, a whole message through both link engines), the room medium, and the stalled-wait regression | `pnpm test` | 335 passed |
 | Gate C, simulated: 9 conditions, 34 trials of the full first screen in a two-way room (§9) | `pnpm gate:c` | passed; about 4.5 min on 4 cores |
 | The phone hears a recording of the first screen through Chromium's fake microphone and renders it | `pnpm test:e2e` | 7 passed (with the spike and Gate B tests) |
+| Unit and property tests, all packages (Dec 12, end of Phase 5): adds `packages/bench` (C1 converter, byte measures against the report), dictionary build and freeze checks, phone persistence, the covered-microphone transport test and the room's separate hiss | `pnpm test` | 360 passed |
+| Gate C, simulated, with a covered-microphone row: 10 conditions, 37 trials (§9) | `pnpm gate:c` | passed; covered statement lost and recovered in 3 of 3 |
+| Both HUDs against `docs/bench-bytes.json` (M10), and a reload that keeps screen, form and session | `pnpm test:e2e` | 8 passed (with the spike, Gate B and phone-sound tests) |
+| Byte report: demo screens and corpus, four measures (§10) | `pnpm bench` | writes `docs/bench-bytes.md` and `.json` |
 
 ## 6. Model choice (Phase 1, M2)
 
@@ -651,13 +655,15 @@ Part of the gap is fixed cost: 16 transmissions (HELLO, 14 statements, END) × (
 
 The first test once missed the "Waiting for" status while sampling once a second; the page now records every status change itself.
 
-## 9. Gate C, simulated (Phase 4)
+## 9. Gate C, simulated (Phases 4 and 5)
 
 `pnpm gate:c` sends the reference first screen (14 statements) from a simulated laptop to a simulated phone in one room. Both run the real link engines and `AudioTransport` on `SharedAir`, on the virtual clock. Each device hears the other through its speaker, the room's reverberation, the distance and its microphone, hears itself from 15 cm, and hears the room's noise; the two clocks run 40 ppm apart (100 ppm for the weak devices). The phone answers over the same air, so busy detection and turn-taking are part of every trial.
 
 A statement frame counts as first-pass when the phone decodes it before the laptop sends it a second time. A trial counts as complete only when the phone's screen is exactly the first screen, in statement order. Gate C passes when every 1 m quiet trial is complete and the pooled first-pass rate is at least 90%. The report is `docs/bench-sim/gate-c.md` (and `.json`).
 
 **Gate C (simulated): PASS.** At 1m-quiet, 10 of 10 trials delivered the full first screen exactly; 99.3% of statement frames passed first time (bar: 90.0%; worst trial 92.9%).
+
+**Mic covered (Phase 5 exit, simulated):** in 3 of 3 trials the covered statement was lost, and 3 of those 3 recovered it exactly through NACK, in 65.0 s median.
 
 | Condition | Room RT60 | Noise | Devices | Phone rate | Trials | First-pass frames | Worst trial | Complete | NACK rounds | Screen complete, median (max) | ACK heard, median | Phone false busy per trial |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -670,10 +676,38 @@ A statement frame counts as first-pass when the phone decodes it before the lapt
 | 1m-dry | 0.3 s | quiet (35 dB SPL) | typical laptop and phone | 48 kHz | 3 | 100.0% | 100.0% | 3/3 | 0 | 55.3 s (55.4 s) | 58.3 s | 0.0 s |
 | 1m-live | 0.8 s | quiet (35 dB SPL) | typical laptop and phone | 48 kHz | 3 | 11.9% | 7.1% | 0/3 | 0 | — s (— s) | — s | 0.0 s |
 | 1m-live, ULTRASOUND_NORMAL | 0.8 s | quiet (35 dB SPL) | typical laptop and phone | 48 kHz | 3 | 97.6% | 92.9% | 3/3 | 1 | 75.2 s (117.0 s) | 79.3 s | 0.0 s |
+| 1m-quiet, mic covered | 0.5 s | quiet (35 dB SPL) | typical laptop and phone | 48 kHz | 3 | 92.9% | 92.9% | 3/3 | 3 | 65.0 s (65.3 s) | 66.2 s | 0.0 s |
 
 Reading the results:
 - **Every condition except the live room completes,** at 0.5 m, 1 m and 2 m, with people talking, with weak devices and with a phone at 44.1 kHz. A single lost frame costs one NACK round: 10 s when the NACK is heard quickly, up to about a minute when talking or a weak speaker delays the turn.
 - **The live room (RT60 0.8 s) fails on AUDIBLE_FAST:** the phone never decodes HELLO, so it never has a session. ULTRASOUND_NORMAL completes all three trials there. This is the fallback in Phase 4's Owner decision.
 - **No false busy on the phone.** Its microphone never reported busy while neither device was playing, so its replies never waited on a phantom.
+- **Mic covered (Phase 5's exit).** In the last row, the phone's microphone is covered for one statement, the laptop's 5th transmission: a finger takes about 40 dB off the room's sound, but not the microphone's own hiss. Every trial lost that statement and recovered it through one NACK round, about 10 s later than an uncovered run. The first version of the cover scaled the hiss too; since ggwave does not care about level, nothing was lost.
 - **This is a model, not the air.** The room, the devices and the noise are calibrated estimates (§3b). The run on real devices (`docs/GATE_C.md`) is still needed, and its result replaces this one.
+
+## 10. Bytes: OpenUI against JSON (Phase 5, M10)
+
+`pnpm bench` measures every demo screen and corpus program four ways with `packages/bench`, the code both HUDs run (A15). The report is `docs/bench-bytes.md` (and `.json`):
+
+Generated by `pnpm bench` on 2026-12-12. Corpus: spec, no held-out set: these programs also trained both dictionaries, so the compressed numbers are flattered. Protocol dictionary e05b4706, C1 dictionary e3b0c442.
+
+OpenUI raw and codec A count only the statements the message carries. JSON is always the whole screen after the message, because C1 JSON has no patch form. JSON deflated is the C1 JSON compressed in one piece with the C1 dictionary; the last column, for reference, uses no dictionary, so it does not depend on the corpus.
+
+| Screen | Set | Mode | Statements | OpenUI raw | OpenUI codec A | JSON raw | JSON deflated | codec A / JSON deflated | JSON deflated, no dictionary |
+|---|---|---|---|---|---|---|---|---|---|
+| first-screen | demo | full | 14 | 873 B | 516 B | 3190 B | 735 B | 70% | 735 B |
+| clinics-patch | demo | patch | 3 | 140 B | 77 B | 3588 B | 808 B | 10% | 808 B |
+| children-patch | demo | patch | 3 | 118 B | 53 B | 3787 B | 834 B | 6% | 834 B |
+| spec-first-screen | training | full | 14 | 873 B | 516 B | 3190 B | 735 B | 70% | 735 B |
+| spec-clinics-patch | training | patch | 3 | 140 B | 77 B | 3588 B | 808 B | 10% | 808 B |
+| spec-children-patch | training | patch | 3 | 118 B | 53 B | 3389 B | 763 B | 7% | 763 B |
+
+Full screens in the corpus set: codec A 516 B against JSON deflated 735 B (70%); OpenUI raw 873 B against JSON raw 3190 B (27%).
+
+Reading the results:
+- **Raw, OpenUI is about a quarter of the JSON:** 873 B against 3,190 B for the first screen. This comparison does not depend on the corpus.
+- **Compressed, codec A is 70% of the deflated JSON** on the first screen (516 B against 735 B), even though the JSON is compressed in one piece and codec A one statement at a time. For a patch the gap is far wider (77 B against 808 B), because C1 JSON has to resend the whole screen.
+- **The stand-in corpus cannot settle the compressed comparison.** It has one full screen, so the C1 dictionary is empty and the JSON gets plain deflate, while codec A's dictionary was trained on these same programs. Both effects are small next to the gap, but the claim waits for the real corpus with held-out programs (M5), when `pnpm corpus:gen`, `pnpm dict:build` and `pnpm bench` run again.
+- **An earlier build flattered JSON.** Training the C1 dictionary on every program's screen, patches included, put the first screen into the dictionary three times, and the "deflated" first screen came out at 327 B. The C1 dictionary now uses full screens only (A15).
+- **M10:** the Gate B browser test reads both HUDs after the first screen and after the clinics patch, and checks them against this report: equal on both screens.
 

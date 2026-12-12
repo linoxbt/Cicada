@@ -219,11 +219,23 @@ Found along the way:
 
 **Exit.** NACK recovery works over the air after covering the mic. HUD numbers match `pnpm bench` for the same screens (M10).
 
+**Status (Dec 12): exit passed, simulated; dictionary freeze tooling built, freeze not applied.** Built and tested:
+- **`packages/bench` and `pnpm bench` (M10).** The port of OpenUI's Thesys C1 converter (MIT notice kept), and one set of measures used by both HUDs and by the report, so the numbers cannot drift apart. The JSON baseline is the whole screen after each message, minified, deflated with a C1 dictionary built from full-screen programs only (A15). Reference screens: the first screen is 516 B in codec A against 735 B as deflated JSON (70%); the two demo patches are 77 B and 53 B against 808 B and 834 B (10% and 6%), because JSON has no patch form. `docs/bench-bytes.md`, `docs/BENCHMARKS.md` §10.
+- **Byte HUD on both screens.** The console shows OpenUI raw, codec A, JSON raw and JSON deflated per message; the phone shows the bytes it received with the JSON size beside them, and all four in Details. A browser test checks both HUDs against `docs/bench-bytes.json`, number for number, after the first screen and after the clinic patch.
+- **Persistence (§12).** The phone saves its program, session, library hash and typed form state after each message and on session adoption, and restores them on reload; state from a different build is dropped. A browser test reloads the phone mid-demo and gets the screen, the typed values and the session back. Reloading the page itself in airplane mode needs Phase 6's offline PWA.
+- **Mic cover, simulated.** The simulated room can cover a microphone for a time window: about 40 dB off the room's sound, but not the microphone's own hiss. Covering the phone for one statement lost it in 3 of 3 trials, and all 3 recovered it exactly through one NACK round, 65.0 s median against 55.6 s uncovered (`docs/BENCHMARKS.md` §9). A transport test does the same over a perfect wire.
+- **Dictionary freeze.** `pnpm dict:freeze` records the dictionary's hash in `packages/protocol/dict/frozen.json`; after that, `pnpm dict:build` refuses to write a different dictionary under the same id, and a test fails if the shipped one differs. Not applied yet: the dictionary is still built from the spec's three stand-in programs, because the model corpus is blocked on Nebius credits.
+
+Found and fixed:
+- **The phone's byte count and chips reset after a tap.** Any frame carrying the phone's own message number, including the laptop's ACK and RPC_RESULT, started a new message on the phone. Only statement and END frames from the laptop do now.
+- **A cover that scales everything loses nothing.** ggwave ignores level, so a first version that also scaled the microphone's hiss decoded every frame. The model now keeps the hiss separate.
+
 **Owner**
-- Without devices, the agent simulates the mic cover (a dropout in the simulated channel). With devices: cover the phone's mic during one statement, and confirm the NACK brings it back.
+- Physical mic cover, when devices exist: cover the phone's mic during one statement, and confirm the NACK brings it back. The simulated version passed.
+- Decision, dictionary freeze on Dec 16. Default: on Dec 16 the agent runs `pnpm dict:freeze` with whatever corpus exists. If Nebius credits arrived, that is the model corpus; if not, the stand-in, and the byte numbers in the submission say so.
 - Decision, the first screen is over 45 s (A14): 57 s on AUDIBLE_FAST with no loss, against the §1 target. Default, following the §19 risk table: once the model corpus exists, tighten the prompt rules (fewer statements, shorter labels, fewer select options) and measure real first screens; the 45 s target stays. PACK is not built unless the owner approves it after that measurement. Alternative: accept about 60 s and change the target.
 
-Already built in Phase 3: NACK and selective retransmit, the lost-END rule, HELLO and HELLO_ACK with both hashes, session adoption, and the program-hash check. This phase adds persistence, the over-the-air exit and the HUD comparison.
+Already built in Phase 3: NACK and selective retransmit, the lost-END rule, HELLO and HELLO_ACK with both hashes, session adoption, and the program-hash check. This phase added persistence, the over-the-air exit (simulated) and the HUD comparison.
 
 ## Phase 6: Return path, patches and offline PWA
 
