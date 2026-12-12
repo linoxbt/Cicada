@@ -41,10 +41,26 @@ pnpm corpus:json               # return-path JSON samples from those programs
 pnpm dict:build                # codec A dictionary; --check verifies the committed one
 ```
 
+## The apps over simulated air (Phase 3)
+
+Three processes: the agent server, the phone and the console. The console's dev server also serves the phone at `/phone/`, so both tabs share one origin (the broadcast transport needs that).
+
+```sh
+pnpm server:replay   # or `pnpm server` with NEBIUS_API_KEY and NEBIUS_MODEL in .env
+pnpm receiver        # the phone, https://localhost:5174/phone/
+pnpm sender          # the console, https://localhost:5173
+```
+
+Open `https://localhost:5173`. With **loopback** the phone runs inside the console page. With **broadcast**, open `https://localhost:5173/phone/` in a second tab; add `?loss=0.3` to drop 30% of what the phone hears. The console's sliders impair what the laptop hears. The certificates are self-signed; set `CICADA_HTTP=1` for plain HTTP on this machine. `?devtools=1` brings back OpenUI's Inspect widget.
+
+```sh
+pnpm bench:link --runs 200   # recovery and timing over simulated loss (seeded, about 4 s)
+```
+
 ## Checks
 
 ```sh
 pnpm typecheck
 pnpm test           # unit tests: spike, simulator, library, server, protocol, corpus and dictionary
-pnpm test:e2e       # Chromium with a fake microphone playing a recorded sweep
+pnpm test:e2e       # Chromium: the spike with a fake microphone, and Gate B (console and phone in two tabs)
 ```

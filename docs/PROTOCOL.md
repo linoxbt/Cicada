@@ -132,7 +132,30 @@ Held-out programs never feed the dictionary. `pnpm dict:build --check` and a uni
 - **Message ids.** Each side counts its own messages 1–255, wrapping to 1. Replies (ACK, NACK, HELLO_ACK, RPC_RESULT) carry the msgId of the message they answer, with the replier's `dir`. So a frame's type says whose counter its msgId belongs to (`msgIdOwner`), and `isReplyTo` matches a reply by type, direction and msgId.
 - **Call ids.** The receiver allocates 0–255 per session, wrapping. The server's call key is `"<session>:<msgId>:<callId>"`. `CallCache` runs each key's work once and gives duplicate calls the same result, even while the first run is still pending.
 
-Transmit scheduling (resends, then replies, then new messages; messages never interleaved) belongs to the sender app and arrives in Phase 3.
+Any in-session receiver frame (an ACK, a NACK, an RPC_CALL) also marks the sender synced: a lost HELLO_ACK must not make the sender repeat HELLO forever.
+
+## Link engines and recovery (A13)
+
+`packages/link` holds both ends: `SenderLink` and `ReceiverLink`. They run on any `Transport` and any `Clock`, so the property tests and `pnpm bench:link` use the same code as the apps, on virtual time. Defaults are `DEFAULT_TIMING` in `packages/link/src/timing.ts`.
+
+**Sender scheduling.** One job at a time, in this order: resends, then replies (ACK, RPC_RESULT), then the next message. A message's statements are never interleaved with another message. Frames are spaced 150 ms apart. Nothing is sent while the channel is busy, and the first frame waits a 300 ms guard after the channel goes quiet.
+
+**Receiver replies.** The receiver holds every outgoing frame while the current message has no END and its last frame is less than 8 s old. Its ACK or NACK decision is made at transmit time, after 1.5 s of quiet plus a random 300–900 ms backoff if the channel was busy, so a statement that lands during the wait is not asked for again.
+
+**What counts as a NACK round.** A NACK round counts toward the limit of 3 only once it is *answered*: a requested statement arrives (or END, for an empty NACK). An unanswered NACK, because it was lost or because the resend was lost, is sent again, up to 5 times in a row. After 3 answered rounds or 5 unanswered NACKs, the receiver completes the message with what arrived and reports the gaps ("1 card could not be received").
+
+| Event | Sender's answer |
+|---|---|
+| NACK round *n* (missing list) | each missing statement *n* times (at most 3), then END *n* times |
+| empty NACK (END lost) | END, the same number of copies |
+| no ACK or NACK within 6 s after END | END probes: probe *n* sends END *n* times, at most 3 probes |
+| not synced (HELLO_ACK never seen) | wait 8.4 s (the receiver's longest silence: 8 s stall + 1.5 s idle + 0.9 s backoff + 4 s, minus the 6 s window), then resend HELLO, every statement and END; at most 3 times |
+| a repeated END for a finished message | the receiver ACKs it again |
+| a repeated RPC_CALL | the cached RPC_RESULT, never a second run |
+
+**Return path.** ACTION and RPC_CALL are retried 3 times, 5 s apart, until the ACK (or RPC_RESULT) arrives. A tool call fails after 45 s, and OpenUI shows the tool error. The ACTION payload is `{t, m, c, f}`: `t` is `"c"` for `@ToAssistant`, otherwise the action type; empty fields are left out, and so is every form field still at the value its `$variable` declares (the laptop holds the program, so it restores them). `open_url` never leaves the phone. Both the receiver app and the console's loopback phone build these bytes with `packages/link/src/phone.ts`.
+
+Measured on simulated air (200 seeded runs per loss rate, 20% reorder, 10% duplication) in [BENCHMARKS.md §7](BENCHMARKS.md#7-link-recovery-phase-3-m7).
 
 ## Differences from the spec text
 
@@ -143,3 +166,6 @@ Transmit scheduling (resends, then replies, then new messages; messages never in
 | `varint` in the package | not built | Only PACK and codec B use it, and neither is built. |
 | Decoder rejects bad CRC, version, length, codec 11 | also rejects unknown types (including PACK) and impossible directions | A v1 receiver must never half-handle one. |
 | Splitter emits at a top-level newline | also handles multi-line ternaries, comments and single quotes | These are lang-core's own rules. |
+| Retransmit store and NACK handling live in `apps/sender`; reassembly and timers in `apps/receiver` | both engines in `packages/link` | One implementation for the apps, the property tests and the benchmark. |
+| "After 3 NACK rounds, stop asking" (§12) | 3 *answered* rounds, plus up to 5 unanswered NACKs; resends repeat statements more on later rounds | The first version, which counted every NACK and resent each statement once, recovered fully in only 23% of 30%-loss runs (A13). |
+| Program hash with WebCrypto | a synchronous SHA-256 in `sha256.ts` | An async digest never resolved under the virtual clock; both give the same bytes (tested). |

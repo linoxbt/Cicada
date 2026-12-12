@@ -566,6 +566,8 @@ Found while building the spike, Dec 11–12, in Node and headless Chromium:
 | Chromium with a fake microphone: self-test of all 48 protocol × DSS × size rows, receive of a recorded sweep (plain and DSS), send, ultrasound band selector and send | `pnpm test:e2e` | 4 passed |
 | Type check (strict) | `pnpm typecheck` | clean |
 | Production build | `pnpm spike:build` | builds to `dist/audio-spike/`, with the AudioWorklet as a separate file |
+| Unit and property tests, all packages (Dec 12, end of Phase 3): spike, simulator, library, server routes, protocol, link scenarios (17) and M7 property tests, the phone's return path and status bar | `pnpm test` | 311 passed |
+| Gate B: console and phone in two Chromium tabs over the broadcast transport (§8) | `pnpm test:e2e` | 6 passed (with the 4 spike tests) |
 
 ## 6. Model choice (Phase 1, M2)
 
@@ -594,3 +596,55 @@ Every answer is kept in `docs/bench/models-<time>.jsonl`. Phase 2 reuses these a
 ### Results
 
 Not run yet.
+
+## 7. Link recovery (Phase 3, M7)
+
+`pnpm bench:link --runs 200` runs the demo's three messages (first screen, clinics patch, children patch) through `SenderLink` and `ReceiverLink` on a simulated channel: AUDIBLE_FAST airtime computed from the waveform, 120 B frames, 20% reorder and 10% duplication on top of the loss rate, loss applied in both directions. Seeds 1–200, virtual time, about 4 s of wall time. Times run from send to the receiver's completion, in simulated seconds (median / 95th percentile).
+
+| Loss | Fully recovered | first screen | clinics patch | children patch | Rendered twice | Errors |
+|---|---|---|---|---|---|---|
+| 0% | 100.0% (200/200) | 57.1 / 66.2 | 12.3 / 13.1 | 10.8 / 11.6 | 0 | 0 |
+| 10% | 100.0% (200/200) | 74.4 / 146.5 | 12.3 / 40.2 | 10.8 / 27.6 | 0 | 0 |
+| 30% | 99.5% (199/200) | 125.8 / 251.2 | 36.6 / 76.8 | 26.3 / 55.9 | 0 | 0 |
+| 50% | 67.5% (135/200) | 200.4 / 364.0 | 59.9 / 123.0 | 53.2 / 96.9 | 0 | 0 |
+
+Answered NACK rounds per message (600 messages per loss rate):
+
+| Loss | 0 rounds | 1 | 2 | 3 | Completed with gaps |
+|---|---|---|---|---|---|
+| 0% | 583 | 17 | 0 | 0 | 0 |
+| 10% | 329 | 239 | 32 | 0 | 0 |
+| 30% | 135 | 240 | 188 | 37 | 1 |
+| 50% | 53 | 171 | 237 | 126 | 73 |
+
+- **M7 passes:** 99.5% full recovery at 30% loss against the 95% bar. The fast-check property tests (`packages/link/src/link.property.test.ts`) assert the same bars on random seeds: 100% at 0% and 10%, at least 95% at 30%; at 50% they only check that nothing renders twice or errors.
+- The 17 rounds at 0% loss come from reordering alone: a statement delayed by up to 3 s can still be in flight when the receiver decides.
+- "Rendered twice" counts statements the receiver applied more than once: always 0, at every loss rate, despite duplication.
+- The first version counted every NACK as a round and resent each missing statement once. It recovered fully in only 23% of 30%-loss runs, because lost NACKs and lost resends used up the three rounds. The policy in [PROTOCOL.md](PROTOCOL.md#link-engines-and-recovery-a13) (A13) is what these tables measure.
+
+### The first screen is over the 45 s target (A14)
+
+The spec's reference first screen (`corpus/replay/first-screen.oui`, the program the replay server sends) is larger than the estimate in SPEC §1 and A1:
+
+| | SPEC §1 estimate | Measured (Dec 12) |
+|---|---|---|
+| Statements | 9 | 14 |
+| OpenUI, minified | – | 873 B |
+| Codec A | 143 B | 516 B |
+| On air: 14 statement frames (header and CRC included) | about 200 B | 600 B |
+| On air with HELLO and END | – | 629 B |
+| Time on AUDIBLE_FAST, no loss | about 22 s | 57.1 s median (bench); 58.7 s in the console's HUD |
+
+Part of the gap is fixed cost: 16 transmissions (HELLO, 14 statements, END) × (0.94 s + 0.15 s gap) is about 17.4 s before any payload byte. The codec A ratio here (59%) is if anything optimistic, because this program is in the stand-in corpus the dictionary was built from. The clinics and children patches (95 B and 71 B on air, 12.3 s and 10.8 s) are well inside any budget. The response follows the SPEC §19 risk table; the decision is in PHASES, Phase 5.
+
+## 8. Apps in the browser (Phase 3, Gate B)
+
+`apps/receiver/e2e/gate-b.spec.ts`, run by `pnpm test:e2e` against the replay server. The console and the phone are two tabs of one Chromium, on the broadcast transport, with the real AUDIBLE_FAST airtime (frames are posted after their air time).
+
+| Test | What it checks | Result (Dec 12) |
+|---|---|---|
+| 30% loss both ways, first screen | the phone shows at least 3 partial screens before the whole one; its status bar shows "Waiting for N cards"; the console marks statements resent; the phone ends with exactly the console's mirror and no "could not be received"; no page errors | passed in each of the last 3 runs, 1.6–2.8 min |
+| No loss, Register tap on the phone | `register_household` runs on the laptop over RPC; the callout appears; the ACTION brings back the clinics patch; `list_clinics` runs over RPC; the table renders under the form with the typed name kept | passed, 1.6 min |
+
+The first test once missed the "Waiting for" status while sampling once a second; the page now records every status change itself.
+

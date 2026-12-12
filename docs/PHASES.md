@@ -147,6 +147,24 @@ Then commit. Do this before the Dec 16 dictionary freeze.
 
 **Owner**
 - None new. The server uses the Nebius key from Phase 1. Without it, `DEMO_REPLAY` keeps the apps runnable.
+- Decision, the recovery policy (A13): a NACK round counts only once it is answered, unanswered NACKs repeat up to 5 times, and later rounds resend more copies. Frame layouts are unchanged. Default: keep it. The alternative, the spec's literal reading, recovered in 23% of 30%-loss runs.
+
+**Status (Dec 12): Gate B passed.** Built and tested:
+- `apps/server`: every route in the deliverables, with replay mode (`pnpm server:replay`) serving the spec's three reference programs from `corpus/replay/`.
+- `packages/transport`: loopback and broadcast, with loss, reorder and duplication applied to what each side hears, and airtime computed from the waveform.
+- `packages/link` (not in the original layout): `SenderLink` and `ReceiverLink`, the retransmit store, NACK handling, timers and the return path. The apps, the property tests and `pnpm bench:link` share this one implementation instead of copies in each app.
+- `apps/sender`, the console: the splitter, validator and one-shot correction loop; statement strip; mirror; HUD with measured values only; frame log; loss sliders; "Drop next 2 frames".
+- `apps/receiver`, the phone: progressive render from the committed base, the §12 status bar, the details sheet, and the return path.
+- M7: 99.5% full recovery at 30% loss over 200 seeded runs (bar: 95%), never a statement applied twice. `docs/BENCHMARKS.md` §7.
+- Gate B: two Chromium tabs over broadcast at 30% loss both ways. The phone renders progressively, asks for the missing cards, and ends with exactly the console's mirror. A second test taps Register on the phone and gets the clinics patch back. Both run in `pnpm test:e2e`; `docs/BENCHMARKS.md` §8.
+
+Brought forward from later phases, because the link needed them to be tested: NACK and selective retransmit, HELLO and HELLO_ACK with the library and dictionary hashes, session adoption, the program-hash check (Phase 5), and the ACTION and RPC return path with the tool provider (Phase 6). Those phases keep their over-the-air exits.
+
+Found along the way:
+- **The first screen takes 57 s, not 22 s (A14).** The spec's reference first screen is 14 statements and 516 B in codec A, not 9 and 143 B. The decision is under Phase 5.
+- **Broadcast needs one origin.** BroadcastChannel only joins same-origin tabs, so the console's dev server proxies the phone at `/phone/`.
+- **Tap payloads.** A real Register tap showed OpenUI's event layout: the context sits at `params.context` and form values are keyed by `$variable`. The phone drops fields still at their declared default (§16), which shrinks the payload; the laptop restores them from the program.
+- **OpenUI's Inspect widget** mounts on every development page; it is off unless the URL has `?devtools=1`.
 
 ## Phase 4: Audio transport
 
@@ -184,6 +202,9 @@ Then commit. Do this before the Dec 16 dictionary freeze.
 
 **Owner**
 - Without devices, the agent simulates the mic cover (a dropout in the simulated channel). With devices: cover the phone's mic during one statement, and confirm the NACK brings it back.
+- Decision, the first screen is over 45 s (A14): 57 s on AUDIBLE_FAST with no loss, against the §1 target. Default, following the §19 risk table: once the model corpus exists, tighten the prompt rules (fewer statements, shorter labels, fewer select options) and measure real first screens; the 45 s target stays. PACK is not built unless the owner approves it after that measurement. Alternative: accept about 60 s and change the target.
+
+Already built in Phase 3: NACK and selective retransmit, the lost-END rule, HELLO and HELLO_ACK with both hashes, session adoption, and the program-hash check. This phase adds persistence, the over-the-air exit and the HUD comparison.
 
 ## Phase 6: Return path, patches and offline PWA
 
@@ -204,6 +225,8 @@ Then commit. Do this before the Dec 16 dictionary freeze.
 **Owner**
 - Decision, the demo's dropout moment (A10). Default: "Add a field for children under five" (a 3-statement patch), instead of "Change the title to Ward 5".
 - Install the receiver PWA on the phone while online, switch to airplane mode, and run `docs/DEMO.md` once.
+
+Already built in Phase 3: ACTION frames from `onAction`, the RPC tool provider with call ids and retries, holding outgoing frames while a message arrives, sender-side tool execution with `callKey` deduplication and `RPC_RESULT`, and edit-mode patches merged on both sides (Gate B's second test). Still to do here: the 2 s debounce, result trimming, the PWA with persistence, and integration tests 2 and 3.
 
 ## Phase 7: Hardening and submission
 
