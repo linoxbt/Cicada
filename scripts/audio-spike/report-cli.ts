@@ -2,9 +2,10 @@
 // Reads every CSV in the folder, prints the Gate A report, and writes it into
 // docs/BENCHMARKS.md §3 between the spike:report markers (unless --dry-run).
 
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import { CsvError, csvKind, decide, parseCsv, pool, readSent, readSummary, renderReport, spliceReport, type CsvKind, type ReceivedRow, type SentSetting } from "./report";
+import { decide, pool, renderReport, spliceReport } from "./report";
+import { loadDir } from "./report-files";
 
 const args = process.argv.slice(2);
 const flag = (name: string) => {
@@ -22,29 +23,7 @@ const root = resolve(import.meta.dirname, "../..");
 const dir = resolve(root, args[0] ?? "docs/bench");
 const docPath = join(root, "docs/BENCHMARKS.md");
 
-let names: string[];
-try {
-  names = readdirSync(dir).filter((n) => n.toLowerCase().endsWith(".csv")).sort();
-} catch {
-  names = [];
-}
-
-const files: { name: string; kind: CsvKind }[] = [];
-const received: ReceivedRow[] = [];
-const sent: SentSetting[] = [];
-const problems: string[] = [];
-for (const name of names) {
-  try {
-    const rows = parseCsv(readFileSync(join(dir, name), "utf8"));
-    const kind = csvKind(rows);
-    files.push({ name, kind });
-    if (kind === "summary") received.push(...readSummary(name, rows));
-    else if (kind === "sent") sent.push(...readSent(name, rows));
-  } catch (err) {
-    problems.push(err instanceof CsvError ? err.message : `${name}: ${(err as Error).message}`);
-  }
-}
-
+const { files, received, sent, problems } = loadDir(dir);
 for (const f of files) console.log(`${f.kind.padEnd(7)} ${f.name}`);
 if (problems.length) {
   console.error(`\nUnreadable input, nothing written:\n${problems.map((p) => `  ${p}`).join("\n")}`);

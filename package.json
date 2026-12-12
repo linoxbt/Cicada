@@ -17,6 +17,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json && pnpm -r --if-present typecheck",
     "spike:bench": "tsx scripts/audio-spike/bench-noair.ts",
     "spike:report": "tsx scripts/audio-spike/report-cli.ts",
+    "spike:sim": "tsx scripts/audio-sim/run.ts",
     "gen": "pnpm -C packages/library gen",
     "bench:models": "tsx --env-file-if-exists=.env scripts/bench-models.ts"
   },

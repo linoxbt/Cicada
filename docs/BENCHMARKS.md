@@ -99,6 +99,44 @@ It counts byte-exact frames only, pools repeated runs of one setting at the same
 Not run yet: no over-the-air CSVs in `docs/bench/`.
 <!-- spike:report:end -->
 
+## 3b. Simulated over the air
+
+The owner has no laptop-and-phone pair for the §3 procedure, so the agent ran the same procedure through a simulated acoustic channel (`pnpm spike:sim`, code in `scripts/audio-sim/`). It uses the spike's own frames, the page's 150 ms gap, and one decoder per run in a fixed band and DSS mode, as the production receiver will (A11, A12). The decoder is fed the capture worklet's chunk sizes. The CSVs it writes are in `docs/bench-sim/`, in the page's own format.
+
+**What the channel models**, each step with its assumption:
+
+| step | model | assumption (typical / weak) |
+|---|---|---|
+| Laptop speaker | high-pass, treble shelf, 4th-order low-pass | 250 Hz / 400 Hz; −6 dB above 10 kHz / −10 dB above 8 kHz; 18 kHz / 14 kHz |
+| Loudness | signal level at 1 m | 48 / 42 dB SPL: ggwave at volume 25 is 24 dB under full scale (measured), and a laptop at 80% plays full scale at about 68–75 dB SPL at 1 m |
+| Room | image-source model of a 5 × 4 × 2.7 m room, every reflection within 1.2 × RT60, walls tuned until the simulated room measures its RT60 | RT60 0.5 s (living room); also 0.3 s (dry) and 0.8 s (live) |
+| Distance | laptop and phone on one table | 0.5, 1 and 2 m |
+| Background | pink noise, or speech-shaped babble with syllable-rate swings | 35 dB SPL quiet room / 55 dB SPL people talking |
+| Phone microphone | band-pass and self-noise; 94 dB SPL reads as −26 dBFS | 100 Hz–20 kHz, 29 dB SPL hiss / roll-off from 16 kHz, 32 dB SPL |
+| Clocks | resampled by the two devices' crystal mismatch, and to 44.1 kHz where the phone runs at that rate | 40 / 100 ppm |
+
+**What it cannot tell.** The exact response of a particular laptop and phone; distortion at high volume; a hand, a body or furniture between the devices; Chrome's audio path. The level-sweep table gives each setting's margin in dB, so a reader can judge how far the result holds if the real devices are quieter or the room louder than assumed. A real over-the-air run (§3) still overrides everything here. Gate C (Phase 4) and the demo need real devices in any case.
+
+**Checks on the simulator itself** (`scripts/audio-sim/dsp.test.ts`):
+- FFT against a direct DFT, and convolution against direct summation
+- filter gains at known frequencies
+- resampling: pitch and level kept, and a 100 ppm clock shift measured as 100 ppm
+- noise spectra
+- the room's direct path at the right delay and gain, and its measured RT60
+- with the channel bypassed, all 20 frames decode
+
+### Simulated Gate A
+
+<!-- spike:report:sim:start -->
+Not run yet.
+<!-- spike:report:sim:end -->
+
+### Simulated conditions, best settings and margins
+
+<!-- spike:report:sim-levels:start -->
+Not run yet.
+<!-- spike:report:sim-levels:end -->
+
 ## 4. Facts that shaped the code (A11)
 
 Found while building the spike, Dec 11–12, in Node and headless Chromium:

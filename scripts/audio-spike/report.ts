@@ -361,8 +361,13 @@ export function decide(rows: readonly PooledRow[], room = "quiet"): Verdict {
 // ---------------------------------------------------------------------------
 // Markdown
 
-export const REPORT_START = "<!-- spike:report:start -->";
-export const REPORT_END = "<!-- spike:report:end -->";
+/** Marker pair for a generated section; the default section holds the over-the-air verdict. */
+export const markers = (section?: string) => {
+  const tag = section ? `spike:report:${section}` : "spike:report";
+  return { start: `<!-- ${tag}:start -->`, end: `<!-- ${tag}:end -->` };
+};
+export const REPORT_START = markers().start;
+export const REPORT_END = markers().end;
 
 const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
 const bps = (x: number | null) => (x === null ? "?" : x.toFixed(1));
@@ -427,10 +432,11 @@ export function renderReport({ files, pooled, verdict, room, date, dirLabel }: R
   return out.join("\n");
 }
 
-/** Replaces the text between the report markers. Throws if the markers are missing or out of order. */
-export function spliceReport(doc: string, report: string): string {
-  const a = doc.indexOf(REPORT_START);
-  const b = doc.indexOf(REPORT_END);
-  if (a < 0 || b < 0 || b < a || doc.indexOf(REPORT_START, a + 1) >= 0) throw new Error("report markers missing or repeated");
-  return `${doc.slice(0, a + REPORT_START.length)}\n${report}\n${doc.slice(b)}`;
+/** Replaces the text between a section's markers. Throws if they are missing, repeated or out of order. */
+export function spliceReport(doc: string, report: string, section?: string): string {
+  const { start, end } = markers(section);
+  const a = doc.indexOf(start);
+  const b = doc.indexOf(end);
+  if (a < 0 || b < 0 || b < a || doc.indexOf(start, a + 1) >= 0) throw new Error(`${start} markers missing or repeated`);
+  return `${doc.slice(0, a + start.length)}\n${report}\n${doc.slice(b)}`;
 }

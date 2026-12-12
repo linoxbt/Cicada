@@ -19,6 +19,11 @@ This file splits [SPEC.md](SPEC.md) into eight phases, 0 to 7. They follow the b
 
 ---
 
+
+**Devices (Dec 12).** The owner has no laptop-and-phone pair. Default plan:
+- **Gates A and C, and the mic-cover test.** The agent runs each one through the simulated acoustic channel (`pnpm spike:sim`, `docs/BENCHMARKS.md` §3b). That run uses the same frames and the same decoder as production, and the gate is recorded as **simulated**. A real run replaces the simulated result whenever devices become available.
+- **What still needs real hardware:** Phase 6's offline run on the phone, Phase 7's physical matrix, the rehearsals and the demo videos. The entry is a phone receiving over sound, so a video of a simulation would show something the project hasn't proven. The minimum kit is one laptop (any OS, Chrome) and one Android phone with Chrome; borrowed devices are fine. They're needed by Dec 18, the start of Phase 7.
+
 ## Phase 0: Audio spike
 
 **Goal.** Prove that ggwave can move binary frames between a laptop and an Android phone through the air. Pick the protocol, DSS setting, volume and `FRAME_MAX` with the best effective bytes per second at 95% or better success. Nothing else is built until the results are in `docs/BENCHMARKS.md` (§20 rule 1).
@@ -43,8 +48,8 @@ This file splits [SPEC.md](SPEC.md) into eight phases, 0 to 7. They follow the b
 **Status (Dec 12).** Everything that runs without air is built and passing: 70 unit tests (frame format, statistics, ggwave in both bands at 48 and 44.1 kHz, and the report), 4 Chromium fake-mic tests, and the no-air benchmark for all six protocols. The over-the-air sweep is waiting on the owner (procedure in `docs/BENCHMARKS.md` §3). Once the CSVs are in `docs/bench/`, `pnpm spike:report` gives the verdict, so Gate A is decided the same day.
 
 **Owner**
-- Run the over-the-air sweep with a laptop and an Android phone (a cloud container has no speaker or microphone). The procedure is in `docs/BENCHMARKS.md` §3. Label the distance `1m`, `0.5m` or `2m` and the room `quiet` or `talk`, because the report reads those labels. Commit the CSVs to `docs/bench/`, or hand them to the agent.
-- Only if audio fails at 1 m: the Dec 13 ultrasound runs (§3 step 9).
+- None while there are no devices: the agent decides Gate A on the simulated channel (see Devices above).
+- When a laptop and an Android phone are available: run the over-the-air sweep in `docs/BENCHMARKS.md` §3. Label the distance `1m`, `0.5m` or `2m` and the room `quiet` or `talk`, because the report reads those labels. Commit the CSVs to `docs/bench/`. Their verdict replaces the simulated one.
 - Decision, hosting for the spike page. Default: the laptop serves it with `pnpm spike`. Alternative: the agent deploys `dist/audio-spike/` to a public Netlify URL.
 
 **Parallel work.** Phase 1 doesn't touch audio, so it runs while the sweep is pending, as SPEC §17 plans for Dec 12. Phase 2 needs `FRAME_MAX` from Gate A before its frame limits are frozen.
@@ -139,7 +144,7 @@ The model run itself waits on the Nebius account (see Owner).
 **Exit, Gate C (hard).** A full first screen over the air at 1 m with 90% or more first-pass frames. If it fails, stop and switch to Tell.
 
 **Owner**
-- Run Gate C on the laptop and phone: one full first screen at 1 m. The agent supplies a checklist and the logs to send back.
+- Without devices, the agent runs Gate C through the simulated channel, marked simulated. With devices, run it on the laptop and phone: one full first screen at 1 m. The agent supplies a checklist and the logs to send back.
 
 ## Phase 5: Recovery, sessions and byte HUD
 
@@ -157,7 +162,7 @@ The model run itself waits on the Nebius account (see Owner).
 **Exit.** NACK recovery works over the air after covering the mic. HUD numbers match `pnpm bench` for the same screens (M10).
 
 **Owner**
-- Run the mic-cover test on the devices: cover the phone's mic during one statement, and confirm the NACK brings it back.
+- Without devices, the agent simulates the mic cover (a dropout in the simulated channel). With devices: cover the phone's mic during one statement, and confirm the NACK brings it back.
 
 ## Phase 6: Return path, patches and offline PWA
 
@@ -193,6 +198,7 @@ The model run itself waits on the Nebius account (see Owner).
 **Exit.** Five consecutive full demo runs with no restart and no crash. Submission accepted; post live.
 
 **Owner**
+- Have a laptop and an Android phone with Chrome by Dec 18 (see Devices above).
 - Run the physical test matrix (SPEC §16) and the rehearsals on the devices.
 - Record the 1-minute and 2-minute videos, publish the X post, and submit on Burn The Chat.
 - Decision, hosting. Default: sender and receiver are served from the laptop over HTTPS. Alternative: the agent deploys them to Netlify or Vercel.
