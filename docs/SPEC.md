@@ -12,7 +12,7 @@ Each fix below was checked against the published packages on Dec 11 (`@openuidev
 
 | ID | Gap in v1.0 | Fix | Where |
 |---|---|---|---|
-| A1 | Worry that one transmission per statement is too slow, because each ggwave transmission has a fixed cost | Measured: the fixed cost is about 0.94 s per transmission on AUDIBLE_FAST, plus the 150 ms gap. One statement per frame still fits the budget: the spec's 9-statement, 143 B screen is about 22 s on FAST and 28 s on NORMAL, against a 45 s target. **One statement per frame is kept.** Frame type `0x07 PACK` is reserved, with its layout written down, as a contingency only. The spike now also records the per-transmission fixed cost over the air. | §1, §9, §11, §21 |
+| A1 | Worry that one transmission per statement is too slow, because each ggwave transmission has a fixed cost | Measured: the fixed cost is about 0.94 s per transmission on AUDIBLE_FAST, plus the 150 ms gap. One statement per frame still fits the budget: the spec's 9-statement, 143 B screen is about 22 s on FAST and 28 s on NORMAL, against a 45 s target. **One statement per frame is kept.** Frame type `0x07 PACK` is reserved, with its layout written down, as a contingency only. Airtime is fixed by the waveform length, so it is computed exactly from `encode()` rather than measured over the air; the spike measures success rates (see A11). | §1, §9, §11, §21 |
 | A2 | The `Frame` TypeScript interface disagreed with the header table: `codec: 0 \| 1` although the field has 2 bits, and no `patch` field | `codec: 0 \| 1 \| 2` and `patch: boolean` added | §9 |
 | A3 | §7 said "the three tools in section 14", but §14 defines four. Also, `ToolSpec` in lang-core requires both `inputSchema` and `outputSchema` as JSON Schema | Four tools everywhere. Each tool gets a Zod output schema, and both schemas are converted with `z.toJSONSchema()` for the prompt | §7, §14 |
 | A4 | Example 2's patch rewrote `root` without `frm`, which would teach the model to delete the form, against the demo and integration test 2. Example 1 used `Input(..., "tel", ...)`, which the real `Input` rejects (`type-mismatch`; allowed values are text, email, password, number, url). The KEEP list left out `Series`, which `BarChart` requires (`extend` throws). Building REMOVE from `toJSONSchema().$defs` throws on `ActionExpression` | Example 2: `root = Stack([hdr, frm, ok, cl])`. Example 1: phone input type `"text"`. KEEP adds `Series`. REMOVE is built from `Object.keys(openuiLibrary.components)`. The import path is `@openuidev/react-ui/genui-lib`. All examples now parse with zero errors, and merging is order-independent | §7 |
@@ -22,6 +22,7 @@ Each fix below was checked against the published packages on Dec 11 (`@openuidev
 | A8 | ACTION and RPC payloads are JSON, but the codec A dictionary was built only from OpenUI programs | The dictionary gets a JSON section built from recorded ACTION and RPC payloads | §10 |
 | A9 | Several API details weren't verified, and some were wrong once checked:<br>• `tools` passed at the top level of `generateSystemPrompt`<br>• prompt examples in `examples` when tools are on<br>• the ggwave protocol loop over `Object.values(gg.ProtocolId)`, which includes a `values` key<br>• ggwave `decode` returns a signed `Int8Array`<br>• ggwave silently accepts payloads over 140 bytes<br>• `pako` 3 has no default export<br>• importing a `.bin` file directly doesn't work in both Node and Vite | Each fixed where it is used:<br>• `tools` goes inside `promptOptions`<br>• examples go in `toolExamples`<br>• the protocol loop filters keys on `GGWAVE_PROTOCOL_`<br>• decode output is read as `Uint8Array`<br>• `FRAME_MAX` is enforced in our code<br>• pako uses named imports<br>• the dictionary ships as a generated TS module | §7, §10, §11, §21 |
 | A10 | The demo's dropout moment used "Change the title to Ward 5". That is a one-statement patch, so covering the mic loses the whole patch, and "part of the patch lands" can't happen | The dropout moment uses the three-statement follow-up "Add a field for children under five". The Ward 5 patch is dropped from the script | §14, §18 |
+| A11 | Audio facts found while building the Dec 12 spike (Dec 11, Node and headless Chromium): (1) at capture rates other than 48 kHz, ggwave decodes only when fed chunks of `samplesPerFrame × rate / 48000` samples (941 at 44.1 kHz); fixed 1,024-sample chunks decode nothing at 44.1 kHz. (2) A 5th live ggwave instance aborts the whole WebAssembly module, unrecoverably. (3) A decoder in the wrong DSS mode turns almost every frame into scrambled bytes of the right length, and ggwave's error correction accepts them, so only Cicada's CRC-8 stands between them and the parser (about 1 in 256 would pass). (4) With no air at all, ggwave occasionally fails to decode a frame above 60 B (up to 3 in 40); it never returned wrong bytes. | The capture chunk is computed from the context's sample rate. Transports refuse a 5th instance with a normal error. **The DSS mode is fixed per deployment by `CICADA_PROTOCOL` and the receiver runs exactly one decoder in that mode**; only the spike page runs both, and classes the scrambled copies as expected. Spike step 5 now computes airtime from the waveform. Numbers are in `docs/BENCHMARKS.md`. | §11, §21 |
 
 **Rule 15 note:** A1 reserves a frame type, A5 defines frame semantics and A10 changes the demo script. The owner asked for these gaps to be fixed on Dec 11. Any further change to frame layouts or the demo script still needs the owner's approval first.
 
@@ -731,7 +732,9 @@ const ctx = new AudioContext({ sampleRate: 48000 });   // read ctx.sampleRate; A
 const params = gg.getDefaultParameters();
 params.sampleRateInp = ctx.sampleRate;
 params.sampleRateOut = ctx.sampleRate;
-params.operatingMode = gg.GGWAVE_OPERATING_MODE_RX_AND_TX; // OR with GGWAVE_OPERATING_MODE_USE_DSS if the spike says so
+params.operatingMode = gg.GGWAVE_OPERATING_MODE_RX_AND_TX; // OR with GGWAVE_OPERATING_MODE_USE_DSS if the spike says so.
+// [A11] Both ends must use the same DSS mode: a mismatched decoder returns scrambled bytes, not nothing.
+// [A11] At most 4 live instances: a 5th init() aborts the module.
 const instance = gg.init(params);
 ```
 
@@ -747,8 +750,8 @@ Verified in Node on Dec 11: with only AUDIBLE_FAST enabled for receiving, a FAST
 ### Receiving
 
 1. `getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } })`. Browser voice processing destroys the tones; these three flags are mandatory.
-2. An `AudioWorkletProcessor` collects 128-sample render blocks into 1,024-sample Float32 chunks and posts them to the main thread (or a Web Worker hosting ggwave).
-3. For each chunk: `const out = gg.decode(instance, new Int8Array(chunk.buffer))`. If `out.length > 0`, copy it with `.slice()`, view it as `Uint8Array` [A9] and pass it to `decodeFrame`. Drop frames that fail CRC.
+2. An `AudioWorkletProcessor` collects 128-sample render blocks into Float32 chunks and posts them to the main thread (or a Web Worker hosting ggwave). **[A11]** The chunk size is `Math.round(params.samplesPerFrame × ctx.sampleRate / 48000)`: 1,024 at 48 kHz, 941 at 44.1 kHz. A fixed 1,024 decodes nothing at 44.1 kHz.
+3. For each chunk: `const out = gg.decode(instance, new Int8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength))`. If `out.length > 0`, copy it with `.slice()`, view it as `Uint8Array` [A9] and pass it to `decodeFrame`. Drop frames that fail CRC.
 4. Compute the RMS of each chunk. Above a threshold for 3 chunks in a row means the channel is busy; below it for 1.5 seconds means idle. Expose this through `onBusyChange`.
 
 ### Turn-taking (half-duplex)
@@ -776,7 +779,7 @@ A single standalone page, no framework, opened on both laptop and phone. It is t
 2. Send 20 random binary frames per setting, each tagged with an index and a CRC.
 3. The receiver counts frames decoded, CRC passes and time per frame, and exports a CSV.
 4. Include one frame containing all 256 byte values to prove binary safety. Send it as two 128-byte frames, because 256 bytes exceeds the 140-byte limit.
-5. **[A1]** Also send 10 one-byte frames per setting and record their airtime. This measures the fixed cost per transmission over the air, which decides whether the PACK contingency is needed.
+5. **[A1, A11]** Airtime is set by the waveform, so the page computes it exactly from `encode()` for every setting (the Node table is in `docs/BENCHMARKS.md`). The receiver also shows the observed spacing between frames as a sanity check. Over the air the spike measures success only.
 6. Run at 0.5 m, 1 m and 2 m, in a quiet room and with background talk.
 
 Pick the protocol, DSS setting, volume and `FRAME_MAX` with the best **effective bytes per second at 95% or better success**. Write the results into `docs/BENCHMARKS.md` and set `CICADA_PROTOCOL`.

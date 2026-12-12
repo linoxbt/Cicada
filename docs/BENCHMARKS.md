@@ -1,0 +1,98 @@
+# Cicada benchmarks
+
+Measured numbers only. Each section says how its numbers were produced so they can be repeated.
+
+- **Gate A status:** pending. Everything that runs without air is built and passing; the over-the-air sweep (§3) needs a laptop and an Android phone.
+- **Chosen setting:** not yet. `CICADA_PROTOCOL`, `CICADA_VOLUME` and `FRAME_MAX` are set from §3's results.
+
+## 1. Airtime (exact, no air needed)
+
+Airtime is fixed by the waveform `ggwave.encode()` returns, so it is computed, not measured. The values are identical at 48 kHz and 44.1 kHz, and with DSS on or off. Source: `Modem.airtimeMs` in `scripts/audio-spike/gg.ts` (ggwave 0.4.0, Dec 11).
+
+Airtime in ms for one transmission of N bytes:
+
+| protocol | 1 B | 10 B | 20 B | 60 B | 120 B | 137 B | 140 B |
+|---|---|---|---|---|---|---|---|
+| NORMAL | 1,067 | 1,835 | 2,795 | 6,251 | 11,627 | 13,163 | 13,547 |
+| FAST | 939 | 1,451 | 2,091 | 4,395 | 7,979 | 9,003 | 9,259 |
+| FASTEST | 811 | 1,067 | 1,387 | 2,539 | 4,331 | 4,843 | 4,971 |
+
+The ceiling at 100% success with the 150 ms gap is `bytes / (airtime + 150 ms)`, in B/s:
+
+| protocol | 20 B | 60 B | 120 B |
+|---|---|---|---|
+| NORMAL | 6.8 | 9.4 | 10.2 |
+| FAST | 8.9 | 13.2 | 14.8 |
+| FASTEST | 13.0 | 22.3 | 26.8 |
+
+Every transmission has a fixed cost of about 0.8–1.1 s (the 1 B column). The spec's 9-statement first screen (143 B in total) therefore takes about 22 s on FAST, so one statement per frame stays (A1). At 20 B, NORMAL cannot reach Gate A's 8 B/s even at 100% success.
+
+## 2. No-air baseline (ggwave alone)
+
+Encode followed by decode in Node, with no speaker, microphone or room, so every loss here comes from ggwave itself. Each cell is 40 seeded random frames, and the table shows frames not decoded. Reproduce with `pnpm spike:bench 40` (Dec 12).
+
+| protocol | DSS | 20 B | 60 B | 100 B | 120 B | 140 B |
+|---|---|---|---|---|---|---|
+| NORMAL | off | 0 | 0 | 1/40 | 1/40 | 1/40 |
+| NORMAL | on | 0 | 0 | 0 | 1/40 | 1/40 |
+| FAST | off | 0 | 0 | 0 | 1/40 | 2/40 |
+| FAST | on | 0 | 0 | 0 | 1/40 | 2/40 |
+| FASTEST | off | 0 | 0 | 0 | 0 | 0 |
+| FASTEST | on | 0 | 0 | 0 | 0 | 0 |
+
+Wrong decodes: 0. When ggwave fails, it returns nothing rather than wrong bytes.
+
+**Effect on Gate A.** NORMAL and FAST lose about 1 frame in 40 above 60 B even in a perfect channel, which is already 2.5% of a 95% budget. That points `FRAME_MAX` towards 60 B unless the over-the-air results show otherwise.
+
+## 3. Over the air (Gate A)
+
+### Procedure (owner, about 1 hour)
+
+1. On the laptop: `pnpm install`, then `pnpm spike`. Note the `Network:` URL it prints, for example `https://192.168.1.20:5173/audio-spike.html`.
+2. Open that URL on the laptop and on the Android phone (Chrome), both on the same Wi-Fi. Accept the self-signed certificate warning once on each device.
+3. On both devices, open **Self-test** and run it. It must report 0 wrong. Note the sample rate on the env line; the page adapts its chunk size to it.
+4. Fill in the labels (device, distance, room) on both devices before each run.
+5. Phone: **Receive → Start listening**, and allow the microphone. Keep the screen on and the phone face up.
+6. Laptop: set the volume to about 80%, then **Send → Start sweep**.
+   - The defaults (3 protocols × 20/60/120 B × 20 frames, plus the 0–255 pair) take about 16 minutes per run.
+   - The page shows the exact estimate before it starts.
+7. When the sweep ends, download both CSVs on the phone (**Summary CSV** and **Frames CSV**) and the **Sent CSV** on the laptop. Put them in `docs/bench/` named `<date>-<distance>-<room>-dss-<on|off>-*.csv`.
+8. Runs, in order:
+   - 1 m, quiet, DSS off: full sweep
+   - 1 m, quiet, DSS on: full sweep
+   - the best two settings from those runs only, at 0.5 m quiet, at 2 m quiet, and at 1 m with background talk (a few minutes each)
+
+What to expect on the phone:
+- The receiver runs a plain decoder and a DSS decoder side by side, so it needs no settings.
+- The decoder whose DSS mode doesn't match the sender's turns each frame into scrambled bytes. The page counts these as "scrambled copies (expected, ignored)".
+- Only lines under "Corrupted decodes" indicate real damage.
+
+### Results
+
+One row per setting, copied from the phone's summary CSV. **Effective B/s** = frame bytes × success ÷ (airtime + gap).
+
+| date | distance | room | protocol | DSS | bytes | vol | success | effective B/s |
+|---|---|---|---|---|---|---|---|---|
+
+### Decision
+
+The rule (SPEC §11): choose the setting with the best effective B/s among those at 95% or better success at 1 m. Gate A passes if that setting reaches at least 8 B/s effective.
+
+## 4. Facts that shaped the code (A11)
+
+Found while building the spike, Dec 11–12, in Node and headless Chromium:
+
+- **Capture chunk size.** At capture rates other than 48 kHz, ggwave decodes only when it is fed `samplesPerFrame × rate / 48000` samples at a time (941 at 44.1 kHz). Fixed 1,024-sample chunks decode nothing at 44.1 kHz.
+- **Instance limit.** A 5th live ggwave instance aborts the whole WebAssembly module, unrecoverably. The wrapper refuses it with a normal error.
+- **DSS mismatch.** A decoder in the wrong DSS mode turns almost every frame into scrambled bytes of the right length, and ggwave's own error correction accepts them (180 cross-mode trials: 177 scrambled, 3 not decoded). Only the CRC-8 stops them, and it lets about 1 in 256 through. The production receiver must run exactly one decoder, in the DSS mode fixed by `CICADA_PROTOCOL`.
+- **Signed output.** `decode()` returns a signed `Int8Array`, so the wrapper views it as `Uint8Array`.
+- **No length check.** `encode()` accepts more than 140 bytes without an error, so the wrapper enforces the limit.
+
+## 5. Test coverage (no air)
+
+| check | command | result (Dec 12) |
+|---|---|---|
+| Unit tests: frame format, CRC-8, statistics, WAV writer, ggwave round-trips at 48 and 44.1 kHz | `pnpm test` | 33 passed |
+| Chromium with a fake microphone: self-test, receive of a recorded sweep (plain and DSS), send | `pnpm test:e2e` | 3 passed |
+| Type check (strict) | `pnpm typecheck` | clean |
+| Production build | `pnpm spike:build` | builds to `dist/audio-spike/`, with the AudioWorklet as a separate file |
