@@ -7,7 +7,8 @@
   "scripts": {
     "dev": "vite --configLoader runner",
     "build": "vite build --configLoader runner",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "preview": "vite build --configLoader runner && vite preview --configLoader runner"
   },
   "dependencies": {
     "@cicada/bench": "workspace:*",
@@ -28,6 +29,9 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-basic-ssl": "^2.3.0",
     "@vitejs/plugin-react": "6.3.1",
-    "vite": "^8.4.2"
+    "vite": "^8.4.2",
+    "vite-plugin-pwa": "2.0.0",
+    "workbox-build": "^7.4.1",
+    "workbox-window": "^7.4.1"
   }
 }

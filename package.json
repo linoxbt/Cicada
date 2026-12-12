@@ -30,7 +30,8 @@
     "server": "pnpm --filter @cicada/server dev",
     "server:replay": "pnpm --filter @cicada/server replay",
     "sender": "pnpm --filter @cicada/sender dev",
-    "receiver": "pnpm --filter @cicada/receiver dev"
+    "receiver": "pnpm --filter @cicada/receiver dev",
+    "receiver:preview": "pnpm --filter @cicada/receiver preview"
   },
   "dependencies": {
     "ggwave": "0.4.0"

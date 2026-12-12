@@ -9,6 +9,8 @@ const SPIKE_PORT = 5174;
 // Gate B (apps/receiver/e2e): replay server, receiver and sender dev servers on their own
 // ports, plain HTTP. The phone is served through the sender's origin (/phone/).
 const GATE_B = { server: 8797, sender: 5193, receiver: 5194 };
+// M11: the phone's production build with its service worker, under `vite preview`.
+const PWA_PORT = 5195;
 const gateBEnv = {
   CICADA_HTTP: "1",
   PORT: String(GATE_B.server),
@@ -46,7 +48,7 @@ export default defineConfig({
     {
       name: "gate-b",
       testMatch: ["apps/**/e2e/**/*.spec.ts"],
-      testIgnore: ["**/sound.spec.ts"],
+      testIgnore: ["**/sound.spec.ts", "**/offline.spec.ts"],
       use: { ...devices["Desktop Chrome"], baseURL: `http://localhost:${GATE_B.sender}` },
     },
     {
@@ -61,6 +63,11 @@ export default defineConfig({
           args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", `--use-file-for-fake-audio-capture=${SOUND_WAV}`],
         },
       },
+    },
+    {
+      name: "pwa",
+      testMatch: ["apps/receiver/e2e/offline.spec.ts"],
+      use: { ...devices["Desktop Chrome"], baseURL: `http://localhost:${PWA_PORT}`, serviceWorkers: "allow" },
     },
   ],
   webServer: [
@@ -91,6 +98,13 @@ export default defineConfig({
       env: gateBEnv,
       reuseExistingServer: false,
       timeout: 60_000,
+    },
+    {
+      command: "pnpm receiver:preview",
+      url: `http://localhost:${PWA_PORT}/phone/`,
+      env: { CICADA_HTTP: "1", RECEIVER_PREVIEW_PORT: String(PWA_PORT) },
+      reuseExistingServer: false,
+      timeout: 120_000,
     },
   ],
 });
