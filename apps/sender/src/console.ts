@@ -2,9 +2,11 @@
 // server, and publishes an immutable snapshot for React. Every number it shows is measured
 // from frames and statements, never typed in.
 //
-// Transports: "loopback" runs the phone's link in this page (the mirror is that phone's
-// display, and its taps and tool calls travel back over the simulated air); "broadcast"
-// talks to the receiver app in another tab, and the mirror shows what was sent.
+// Transports: "audio" plays frames through the speaker and hears the phone through the
+// microphone, with the settings the server reports from .env; "loopback" runs the phone's
+// link in this page (the mirror is that phone's display, and its taps and tool calls travel
+// back over the simulated air); "broadcast" talks to the receiver app in another tab. With
+// audio and broadcast, the mirror shows what was sent.
 
 import { TOOL_NAMES } from "@cicada/library/tools";
 import {
@@ -19,12 +21,16 @@ import {
   travels,
 } from "@cicada/link";
 import { type Frame, FrameType, encodeA, frameTypeName, hash4FromHex } from "@cicada/protocol";
-import { BroadcastChannelTransport, type Impairer, type Impairment, type Transport, createLoopbackPair } from "@cicada/transport";
+import { BroadcastChannelTransport, Impairer, type Impairment, type Transport, createLoopbackPair, realClock } from "@cicada/transport";
+import type { AudioTransport } from "@cicada/transport-audio";
+import type { AudioConfig } from "@cicada/transport-audio/config";
+import { protocolId } from "@cicada/transport-audio/protocols";
+import { type WebAudioIO, createWebAudioTransport } from "@cicada/transport-audio/web";
 import { TurnPipeline } from "./pipeline";
 import { readSse } from "./sse";
 import { type StatementError, stateDefaults } from "./validate";
 
-export type TransportKind = "loopback" | "broadcast";
+export type TransportKind = "audio" | "loopback" | "broadcast";
 export type ChipState = "queued" | "fixing" | "sending" | "sent" | "acked" | "resent" | "dropped";
 
 export interface Chip {
@@ -60,7 +66,7 @@ export interface Health {
   libraryHash: string;
   dictId: number;
   dictHash: string;
-  link: { protocol: string; dss: boolean; volume: number; frameMax: number };
+  link: AudioConfig;
 }
 
 export interface MessageStats {
@@ -76,6 +82,8 @@ export interface MessageStats {
 
 export interface Snapshot {
   transport: TransportKind;
+  /** Audio: the microphone's state and its band level against the busy threshold (0–1+). */
+  audio: { mic: "starting" | "on" | "failed"; level: number; busy: boolean; sampleRate: number | null; device: string | null } | null;
   impairment: Impairment;
   health: Health | null;
   healthError: string | null;
@@ -94,14 +102,44 @@ export interface Snapshot {
 }
 
 const FRAME_LOG = 120;
-const PROTOCOL_IDS: Record<string, number> = {
-  AUDIBLE_NORMAL: 0,
-  AUDIBLE_FAST: 1,
-  AUDIBLE_FASTEST: 2,
-  ULTRASOUND_NORMAL: 3,
-  ULTRASOUND_FAST: 4,
-  ULTRASOUND_FASTEST: 5,
-};
+
+/**
+ * Loss on what the laptop plays, for the audio transport's "simulate loss" controls: a lost
+ * frame is not played at all. Reorder and duplicate do not apply to sound.
+ */
+class OutboundLoss implements Transport {
+  readonly impairer: Impairer;
+  constructor(
+    private readonly inner: Transport,
+    impairment: Impairment,
+  ) {
+    this.impairer = new Impairer(realClock, { ...impairment, reorder: 0, duplicate: 0 });
+  }
+  get name() {
+    return this.inner.name;
+  }
+  get mtu() {
+    return this.inner.mtu;
+  }
+  start() {
+    return this.inner.start();
+  }
+  send(b: Uint8Array): Promise<void> {
+    this.impairer.settings = { ...this.impairer.settings, reorder: 0, duplicate: 0 };
+    let out: Promise<void> | null = null;
+    this.impairer.apply(b, (f) => (out = this.inner.send(f)));
+    return out ?? Promise.resolve();
+  }
+  onFrame(cb: (b: Uint8Array) => void) {
+    return this.inner.onFrame(cb);
+  }
+  onBusyChange(cb: (busy: boolean) => void) {
+    return this.inner.onBusyChange(cb);
+  }
+  stop() {
+    this.inner.stop();
+  }
+}
 
 export class SenderConsole {
   private snap: Snapshot;
@@ -114,6 +152,7 @@ export class SenderConsole {
   private sentProgram = new ReceiverProgram();
   private impairer: Impairer | null = null;
   private transports: Transport[] = [];
+  private audioIo: WebAudioIO | null = null;
   /** Queued statement texts by msgId and name, for the broadcast-mode mirror. */
   private sentTexts = new Map<number, { patch: boolean; byName: Map<string, string> }>();
   private chipBySeq = new Map<string, string>();
@@ -122,6 +161,7 @@ export class SenderConsole {
   constructor(private readonly api = "") {
     this.snap = {
       transport: "loopback",
+      audio: null,
       impairment: { loss: 0, reorder: 0, duplicate: 0 },
       health: null,
       healthError: null,
@@ -196,7 +236,17 @@ export class SenderConsole {
     this.teardown();
     const mtu = health.link.frameMax;
     let senderTransport: Transport;
-    if (kind === "loopback") {
+    if (kind === "audio") {
+      // Inside the select's change event: the AudioContext may start.
+      const { transport, io } = createWebAudioTransport(health.link);
+      const lossy = new OutboundLoss(transport, this.snap.impairment);
+      this.impairer = lossy.impairer;
+      this.audioIo = io;
+      senderTransport = lossy;
+      this.transports = [lossy];
+      this.set({ audio: { mic: "starting", level: 0, busy: false, sampleRate: null, device: null } });
+      this.watchAudio(transport, io);
+    } else if (kind === "loopback") {
       const pair = createLoopbackPair({ mtu, impairment: { ...this.snap.impairment } });
       this.impairer = pair.impairer;
       senderTransport = pair.a;
@@ -211,11 +261,20 @@ export class SenderConsole {
     }
     this.sender = new SenderLink({
       transport: senderTransport,
-      hello: { ...this.identity(health), protocolId: PROTOCOL_IDS[health.link.protocol] ?? 1 },
+      hello: { ...this.identity(health), protocolId: protocolId(health.link.protocol) },
     });
     this.wireSender(this.sender);
     if (this.phone) await this.phone.start();
-    await this.sender.start();
+    try {
+      await this.sender.start();
+    } catch (err) {
+      this.set({ audio: this.snap.audio && { ...this.snap.audio, mic: "failed" }, error: `Microphone failed: ${String(err instanceof Error ? err.message : err)}` });
+      return;
+    }
+    if (kind === "audio" && this.audioIo) {
+      const io = this.audioIo;
+      this.set({ audio: this.snap.audio && { ...this.snap.audio, mic: "on", sampleRate: io.sampleRate, device: io.device?.label ?? null } });
+    }
     this.set({ synced: false, blocked: false, chips: [], frames: [], message: null, mirror: "", phoneBytes: 0 });
   }
 
@@ -223,7 +282,20 @@ export class SenderConsole {
     return { libHash: hash4FromHex(h.libraryHash), dictId: h.dictId, dictHash: hash4FromHex(h.dictHash) };
   }
 
+  private watchAudio(transport: AudioTransport, io: WebAudioIO): void {
+    let last = 0;
+    transport.onLevel((l) => {
+      const now = Date.now();
+      if (now - last < 100 || this.audioIo !== io) return;
+      last = now;
+      if (this.snap.audio) this.set({ audio: { ...this.snap.audio, level: l.threshold > 0 ? l.level / l.threshold : 0, busy: l.busy } });
+    });
+  }
+
   private teardown(): void {
+    void this.audioIo?.close().catch(() => {});
+    this.audioIo = null;
+    if (this.snap.audio) this.set({ audio: null });
     this.sender?.stop();
     this.phone?.stop();
     this.sender = null;
@@ -266,7 +338,7 @@ export class SenderConsole {
       const text = rec?.byName.get(e.name);
       if (rec && text !== undefined) {
         this.sentProgram.statement(e.msgId, e.seq, text, rec.patch);
-        if (this.snap.transport === "broadcast") this.set({ mirror: this.sentProgram.display, mirrorStreaming: true });
+        if (this.snap.transport !== "loopback") this.set({ mirror: this.sentProgram.display, mirrorStreaming: true });
       }
     });
     link.events.on("statementDropped", (e) => this.chip(`${e.msgId}:${e.name}`, { state: "dropped", note: e.reason }));
@@ -276,7 +348,7 @@ export class SenderConsole {
       if (m && m.msgId === e.msgId && m.doneAt === null) this.set({ message: { ...m, doneAt: performance.now() } });
       // What the laptop sent and the phone confirmed: the base of the next turn in every mode.
       this.sentProgram.complete(e.msgId);
-      if (this.snap.transport === "broadcast") this.set({ mirror: this.sentProgram.display, mirrorStreaming: false });
+      if (this.snap.transport !== "loopback") this.set({ mirror: this.sentProgram.display, mirrorStreaming: false });
     });
     link.events.on("nacked", (e) => {
       for (const seq of e.missing) {

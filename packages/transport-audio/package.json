@@ -10,7 +10,8 @@
     "./modem": "./src/modem.ts",
     "./web": "./src/webaudio.ts",
     "./protocols": "./src/protocols.ts",
-    "./worklet": "./src/worklet.ts"
+    "./worklet": "./src/worklet.ts",
+    "./air": "./src/air.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json"

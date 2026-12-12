@@ -30,7 +30,13 @@ html, body { margin: 0; background: var(--bg); color: var(--text); }
 
 /* The generated UI keeps the OpenUI default theme; only the shell is styled. */
 .screen { flex: 1; background: #fff; color: #111; padding: 1.25rem 1rem; }
-.empty { color: #555; text-align: center; padding-top: 25vh; }
+.empty { color: #555; text-align: center; padding: 25vh 1.5rem 0; }
+.empty p { max-width: 22rem; margin: 0.75rem auto; color: var(--muted); }
+.listen { margin: 1.25rem auto 0.5rem; display: block; font: inherit; font-weight: 600; font-size: 1.05rem; padding: 0.85rem 1.75rem; border-radius: 999px; border: 0; background: var(--green); color: var(--bg); cursor: pointer; }
+.listen:disabled { opacity: 0.6; cursor: default; }
+.empty p { max-width: 22rem; margin: 0.75rem auto; }
+.listen { margin: 1rem auto 0.5rem; display: block; font: inherit; font-weight: 600; font-size: 1.05rem; padding: 0.85rem 1.75rem; border-radius: 999px; border: 0; background: var(--accent, #1d6b4f); color: #fff; cursor: pointer; }
+.listen:disabled { opacity: 0.6; cursor: default; }
 .wordmark { font-size: 1.6rem; font-weight: 700; letter-spacing: 0.04em; color: #111; }
 
 .sheet { border-top: 1px solid var(--line); padding: 0.4rem 1rem calc(0.6rem + env(safe-area-inset-bottom)); }
@@ -49,3 +55,4 @@ html, body { margin: 0; background: var(--bg); color: var(--text); }
 .frames .out { color: var(--amber); }
 .error { color: var(--red); margin: 0; font-size: 0.85rem; }
 .demo { color: var(--muted); font-size: 0.75rem; margin: 0.2rem 0 0; }
+.copy { font: inherit; font-size: 0.8rem; background: none; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 0.3rem 0.7rem; margin: 0.5rem 0; cursor: pointer; }

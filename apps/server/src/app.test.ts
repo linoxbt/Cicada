@@ -3,7 +3,7 @@ import { createApp } from "./app";
 import type { ChatRequest, ChatStreamer } from "./model";
 import { Replay } from "./replay";
 
-const LINK = { protocol: "AUDIBLE_FAST", dss: true, volume: 25, frameMax: 120 };
+const LINK = { protocol: "AUDIBLE_FAST", dss: true, volume: 25, frameMax: 120 } as const;
 
 /** Parses an SSE body into events. */
 async function sse(res: Response): Promise<Array<{ event: string; data: any }>> {

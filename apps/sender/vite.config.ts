@@ -14,6 +14,8 @@ const receiver = `${http ? "http" : "https"}://127.0.0.1:${process.env.RECEIVER_
 
 export default defineConfig({
   plugins: [react(), ...(http ? [] : [basicSsl()])],
+  // Keep the AudioWorklet as a real file: some browsers refuse data: URLs in audioWorklet.addModule.
+  build: { assetsInlineLimit: (file: string) => (file.endsWith("capture-worklet.js") ? false : undefined) },
   server: {
     port: Number(process.env.SENDER_PORT) || 5173,
     strictPort: true,

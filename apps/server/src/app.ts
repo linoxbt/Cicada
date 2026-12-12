@@ -2,6 +2,7 @@
 // development it reaches these through Vite's /api proxy, so it is same-origin; CORS is open
 // only to CICADA_SENDER_ORIGIN when that is set. The receiver never calls the server.
 
+import type { AudioConfig } from "@cicada/transport-audio/config";
 import { libraryHash } from "@cicada/library/hash";
 import { CallCache, DICT_ID, DICT_SHA256 } from "@cicada/protocol";
 import { Hono } from "hono";
@@ -15,12 +16,8 @@ import { DemoStore } from "./store";
 import { runTool, type ToolCallResult } from "./tools";
 import { runFix, runTurn, type TurnInput } from "./turn";
 
-export interface LinkConfig {
-  protocol: string;
-  dss: boolean;
-  volume: number;
-  frameMax: number;
-}
+/** The audio settings both apps use (A12), from .env; the phone gets the same values at build time. */
+export type LinkConfig = AudioConfig;
 
 export interface AppDeps {
   /** The model backend: Nebius, or the replay streamer. Null when neither is configured. */

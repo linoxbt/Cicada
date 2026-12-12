@@ -8,12 +8,13 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { join, resolve } from "node:path";
-import { Worker } from "node:worker_threads";
 import { PROTOCOLS, planSweep, sentCsv, summaryCsv, type PlannedSetting, type SentFrame, type SettingSummary } from "../audio-spike/core";
 import { decide, pool, renderReport, spliceReport } from "../audio-spike/report";
 import { loadDir } from "../audio-spike/report-files";
-import { DRY_ROOM, LIVE_ROOM, LIVING_ROOM, NOISE_SPL, TYPICAL_DEVICES, WEAK_DEVICES, type Scenario } from "./channel";
+import { LIVING_ROOM, NOISE_SPL, TYPICAL_DEVICES, WEAK_DEVICES, type Scenario } from "./channel";
+import { SCENARIOS } from "./scenarios";
 import type { SettingResult, SimJob } from "./sim";
+import { makePool } from "./workers";
 
 const args = process.argv.slice(2);
 const quick = args.includes("--quick");
@@ -26,69 +27,6 @@ const LEVELS = quick ? [30, 39, 48] : [24, 27, 30, 33, 36, 39, 42, 45, 48, 51, 5
 const root = resolve(import.meta.dirname, "../..");
 const outDir = join(root, "docs/bench-sim");
 const docPath = join(root, "docs/BENCHMARKS.md");
-
-/** The runs the over-the-air procedure asks for (§3 steps 8–9), with labels as the page writes them. */
-const SCENARIOS: Scenario[] = [
-  { id: "1m-quiet", distance: "1m", room: "quiet", distanceM: 1, noise: "quiet", devices: TYPICAL_DEVICES, captureRate: 48_000 },
-  { id: "0.5m-quiet", distance: "0.5m", room: "quiet", distanceM: 0.5, noise: "quiet", devices: TYPICAL_DEVICES, captureRate: 48_000 },
-  { id: "2m-quiet", distance: "2m", room: "quiet", distanceM: 2, noise: "quiet", devices: TYPICAL_DEVICES, captureRate: 48_000 },
-  { id: "1m-talk", distance: "1m", room: "talk", distanceM: 1, noise: "talk", devices: TYPICAL_DEVICES, captureRate: 48_000 },
-  { id: "1m-weak", distance: "1m", room: "weak devices", distanceM: 1, noise: "quiet", devices: WEAK_DEVICES, captureRate: 48_000 },
-  { id: "1m-44k", distance: "1m", room: "44.1 kHz phone", distanceM: 1, noise: "quiet", devices: TYPICAL_DEVICES, captureRate: 44_100 },
-  { id: "1m-dry", distance: "1m", room: "dry room", distanceM: 1, noise: "quiet", devices: TYPICAL_DEVICES, captureRate: 48_000, acoustics: DRY_ROOM },
-  { id: "1m-live", distance: "1m", room: "live room", distanceM: 1, noise: "quiet", devices: TYPICAL_DEVICES, captureRate: 48_000, acoustics: LIVE_ROOM },
-];
-
-// ---------------------------------------------------------------------------
-// Worker pool
-
-interface Pending {
-  job: SimJob;
-  resolve: (r: SettingResult) => void;
-  reject: (e: Error) => void;
-}
-
-function makePool(size: number) {
-  const queue: Pending[] = [];
-  const workers: Worker[] = [];
-  let nextId = 0;
-  const inFlight = new Map<number, Pending>();
-  const idle: Worker[] = [];
-  const pump = () => {
-    while (idle.length && queue.length) {
-      const w = idle.pop() as Worker;
-      const p = queue.shift() as Pending;
-      const id = nextId++;
-      inFlight.set(id, p);
-      w.postMessage({ id, job: p.job });
-    }
-  };
-  for (let i = 0; i < size; i++) {
-    const w = new Worker(new URL("./worker.ts", import.meta.url), { execArgv: ["--import", "tsx"] });
-    w.on("message", (m: { ready?: true; id?: number; result?: SettingResult; error?: string }) => {
-      if (m.id !== undefined) {
-        const p = inFlight.get(m.id);
-        inFlight.delete(m.id);
-        if (m.error) p?.reject(new Error(m.error));
-        else if (m.result) p?.resolve(m.result);
-      }
-      idle.push(w);
-      pump();
-    });
-    w.on("error", (e: unknown) => {
-      const err = e instanceof Error ? e : new Error(String(e));
-      for (const p of inFlight.values()) p.reject(err);
-    });
-    workers.push(w);
-  }
-  return {
-    run: (job: SimJob) => new Promise<SettingResult>((resolve, reject) => {
-      queue.push({ job, resolve, reject });
-      pump();
-    }),
-    close: () => Promise.all(workers.map((w) => w.terminate())),
-  };
-}
 
 // ---------------------------------------------------------------------------
 
@@ -105,7 +43,7 @@ function plan(runId: number, dss: boolean): PlannedSetting[] {
 const started = Date.now();
 const elapsed = () => `${((Date.now() - started) / 1000).toFixed(0)} s`;
 const workerCount = Math.max(1, availableParallelism());
-const sim = makePool(workerCount);
+const sim = makePool<SimJob, SettingResult>(new URL("./worker.ts", import.meta.url), workerCount);
 console.log(`spike:sim · ${FRAMES} frames per setting · ${workerCount} workers${quick ? " · quick" : ""}`);
 
 // 1. The procedure's runs.

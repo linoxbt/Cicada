@@ -49,3 +49,5 @@ h2 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.08em; color
 .hud-row { display: flex; justify-content: space-between; border-bottom: 1px dashed var(--line); padding-bottom: 0.2rem; }
 .frames { list-style: none; padding: 0; margin: 0; font-size: 0.75rem; max-height: 40vh; overflow: auto; }
 .frames .phone { color: var(--amber); }
+.dot { display: inline-block; width: 0.55rem; height: 0.55rem; border-radius: 50%; background: var(--green); opacity: 0.25; vertical-align: middle; transition: opacity 0.1s; }
+.dot.on { opacity: 1; background: var(--amber); }

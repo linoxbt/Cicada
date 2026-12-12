@@ -14,7 +14,7 @@ async function openConsole(page: Page, loss: number): Promise<void> {
 
 async function openPhone(page: Page, loss: number): Promise<void> {
   await page.setViewportSize({ width: 412, height: 915 });
-  await page.goto(`/phone/?loss=${loss}`);
+  await page.goto(`/phone/?transport=broadcast&loss=${loss}`);
   await expect(page.getByText("Waiting for the laptop")).toBeVisible();
   // Record every status the bar shows; some last well under a second.
   await page.evaluate(() => {

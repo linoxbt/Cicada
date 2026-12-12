@@ -2,6 +2,7 @@
 // instead of calling the model, for rehearsals, tests and as the venue fallback (SPEC §8).
 
 import { serve } from "@hono/node-server";
+import { audioConfigFrom } from "@cicada/transport-audio/config";
 import { createApp, type LinkConfig } from "./app";
 import { createNebiusClient, nebiusStreamer, type ChatStreamer } from "./model";
 import { Replay } from "./replay";
@@ -19,12 +20,8 @@ if (replay) {
   console.warn("No model configured: set NEBIUS_API_KEY and NEBIUS_MODEL in .env, or run with DEMO_REPLAY=1. /api/turn answers 503.");
 }
 
-const link: LinkConfig = {
-  protocol: env.CICADA_PROTOCOL?.trim() || "AUDIBLE_FAST",
-  dss: (env.CICADA_DSS?.trim() || "on") !== "off",
-  volume: Number(env.CICADA_VOLUME) || 25,
-  frameMax: Math.min(140, Number(env.CICADA_FRAME_MAX) || 120),
-};
+// Invalid CICADA_* values stop the server: the phone would run other settings and hear nothing.
+const link: LinkConfig = audioConfigFrom(env);
 
 const { app } = createApp({ streamer, model, replay, link, ...(env.CICADA_SENDER_ORIGIN ? { senderOrigin: env.CICADA_SENDER_ORIGIN } : {}) });
 const port = Number(env.PORT) || 8787;

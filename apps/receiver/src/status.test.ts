@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FLASH_MS, type StatusInput, statusOf } from "./status";
+import { FLASH_MS, resumeFlashes, type StatusInput, statusOf } from "./status";
 
 const idle: StatusInput = { now: 100_000, receiving: null, waitingFor: null, sending: null, completed: null, newSessionAt: null };
 
@@ -39,5 +39,22 @@ describe("statusOf", () => {
     const completed = { at: idle.now - 500, bytes: 10, ms: 2000, missing: 0 };
     expect(statusOf({ ...idle, completed, newSessionAt: idle.now - 100 }).text).toBe("New session");
     expect(statusOf({ ...idle, completed, newSessionAt: idle.now - 900 }).text).toBe("Received 10 bytes in 2 s");
+  });
+
+  it("restarts a flash that sending covered, so it shows after the reply plays", () => {
+    const completed = { at: idle.now, bytes: 143, ms: 21_000, missing: 0 };
+    // The ACK starts playing as the message completes and lasts 4 s, longer than the flash.
+    const end = idle.now + 4000;
+    const resumed = resumeFlashes({ ...idle, completed }, idle.now, end);
+    expect(resumed.completed?.at).toBe(end);
+    expect(statusOf({ ...idle, ...resumed, now: end + 100 }).text).toBe("Received 143 bytes in 21 s");
+    expect(statusOf({ ...idle, ...resumed, now: end + FLASH_MS }).text).toBe("Listening");
+  });
+
+  it("does not bring back a flash that had already ended before the burst", () => {
+    const completed = { at: idle.now - FLASH_MS - 1, bytes: 10, ms: 2000, missing: 0 };
+    const resumed = resumeFlashes({ ...idle, completed, newSessionAt: idle.now - FLASH_MS - 1 }, idle.now, idle.now + 2000);
+    expect(resumed.completed).toBe(completed);
+    expect(resumed.newSessionAt).toBe(idle.now - FLASH_MS - 1);
   });
 });

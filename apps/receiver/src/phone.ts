@@ -15,31 +15,45 @@ import {
 } from "@cicada/link";
 import { DICT_ID, DICT_SHA256, type Frame, frameTypeName, hash4FromHex } from "@cicada/protocol";
 import { BroadcastChannelTransport, type Impairment, NO_IMPAIRMENT, type Transport } from "@cicada/transport";
-import { FLASH_MS, type Status, type StatusInput, statusOf } from "./status";
+import type { AudioTransport } from "@cicada/transport-audio";
+import { ScreenWakeLock, type WebAudioIO, createWebAudioTransport } from "@cicada/transport-audio/web";
+import { type AudioConfig, audioConfigFromQuery } from "@cicada/transport-audio/config";
+import { protocolLabel } from "@cicada/transport-audio/protocols";
+import { FLASH_MS, resumeFlashes, type Status, type StatusInput, statusOf } from "./status";
 
-export type TransportKind = "broadcast";
+/** Sound (the product), or two tabs of one browser (development and the Gate B test). */
+export type TransportKind = "audio" | "broadcast";
 
 export interface PhoneOptions {
   transport: TransportKind;
-  /** Frame size limit; must match the laptop's CICADA_FRAME_MAX. */
-  mtu: number;
-  /** Simulated loss on what this phone hears (development and Gate B). */
+  /** The audio settings; frameMax is also the frame size limit on the broadcast transport. */
+  audio: AudioConfig;
+  /** Simulated loss on what this phone hears (broadcast only: development and Gate B). */
   impairment: Impairment;
 }
 
-/** Reads ?transport=, ?mtu=, ?loss=, ?reorder=, ?dup= from the page URL. */
-export function optionsFromUrl(search: string): PhoneOptions {
+/**
+ * Reads the page URL over the build's settings: ?transport=broadcast for two tabs (default:
+ * sound); ?protocol=, ?dss=, ?volume=, ?frameMax= (or ?mtu=) to match a laptop that runs
+ * other settings; ?loss=, ?reorder=, ?dup= to impair the broadcast transport.
+ */
+export function optionsFromUrl(search: string, audio: AudioConfig): PhoneOptions {
   const q = new URLSearchParams(search);
   const num = (k: string, d: number, max: number) => {
     const v = Number(q.get(k));
     return q.has(k) && Number.isFinite(v) ? Math.min(Math.max(v, 0), max) : d;
   };
+  const config = audioConfigFromQuery(search, audio);
+  if (q.has("mtu")) config.frameMax = Math.round(num("mtu", config.frameMax, 140));
   return {
-    transport: "broadcast",
-    mtu: num("mtu", 120, 140),
+    transport: q.get("transport") === "broadcast" ? "broadcast" : "audio",
+    audio: config,
     impairment: { ...NO_IMPAIRMENT, loss: num("loss", 0, 0.9), reorder: num("reorder", 0, 0.9), duplicate: num("dup", 0, 0.9) },
   };
 }
+
+/** The microphone: off until a tap starts it (browsers allow audio only after a gesture). */
+export type MicState = "off" | "starting" | "on" | "denied" | "failed";
 
 export type ChipState = "arrived" | "asked" | "missing";
 
@@ -61,6 +75,10 @@ export interface FrameEntry {
 export interface Snapshot {
   ready: boolean;
   transport: TransportKind;
+  /** Audio only: the microphone, its level against the busy threshold (0–1+), and the settings. */
+  mic: MicState;
+  micLevel: number;
+  audio: { settings: string; device: string | null; sampleRate: number | null; wakeLock: boolean } | null;
   online: boolean;
   /** The channel is busy (someone is transmitting): the live dot. */
   level: boolean;
@@ -87,16 +105,25 @@ export class Phone {
   private transport: Transport | null = null;
   private readonly program = new ReceiverProgram();
   private status: Omit<StatusInput, "now"> = { receiving: null, waitingFor: null, sending: null, completed: null, newSessionAt: null };
+  private sendStartedAt = 0;
   private asked = new Set<number>();
   private msgId: number | null = null;
   private ids = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
   private tools: Record<string, ToolFunction> = {};
+  private starting = false;
+  private audio: { transport: AudioTransport; io: WebAudioIO; wake: ScreenWakeLock } | null = null;
 
   constructor(readonly options: PhoneOptions) {
     this.snap = {
       ready: false,
       transport: options.transport,
+      mic: "off",
+      micLevel: 0,
+      audio:
+        options.transport === "audio"
+          ? { settings: `${protocolLabel(options.audio.protocol)} · DSS ${options.audio.dss ? "on" : "off"} · ${options.audio.frameMax} B`, device: null, sampleRate: null, wakeLock: false }
+          : null,
       online: typeof navigator === "undefined" ? true : navigator.onLine,
       level: false,
       status: statusOf({ ...this.status, now: Date.now() }),
@@ -138,17 +165,41 @@ export class Phone {
     return this.tools;
   }
 
+  /** True when start() must run inside a tap: the microphone and speaker need a user gesture. */
+  get needsGesture(): boolean {
+    return this.options.transport === "audio";
+  }
+
   async start(): Promise<void> {
-    if (this.link) return;
+    if (this.link || this.starting) return;
+    this.starting = true;
+    try {
+      await this.open();
+    } finally {
+      this.starting = false;
+    }
+  }
+
+  private async open(): Promise<void> {
     // What this build can render and decode, sent back in HELLO_ACK and checked against HELLO.
     const lib = await libraryHash(library.toJSONSchema());
-    const transport = new BroadcastChannelTransport({ mtu: this.options.mtu, impairment: { ...this.options.impairment } });
+    const transport = this.options.transport === "audio" ? this.audioTransport() : new BroadcastChannelTransport({ mtu: this.options.audio.frameMax, impairment: { ...this.options.impairment } });
     const link = new ReceiverLink({ transport, identity: { libHash: hash4FromHex(lib.sha256), dictId: DICT_ID, dictHash: hash4FromHex(DICT_SHA256) } });
     this.transport = transport;
     this.link = link;
     this.tools = phoneToolProvider(link, TOOL_NAMES);
     this.wire(link, transport);
-    await link.start();
+    try {
+      await link.start();
+    } catch (err) {
+      link.stop();
+      this.link = null;
+      this.transport = null;
+      const denied = err instanceof DOMException && (err.name === "NotAllowedError" || err.name === "SecurityError");
+      this.set({ mic: denied ? "denied" : "failed", error: denied ? "Microphone blocked. Allow it in the browser's site settings, then reload." : `Microphone failed: ${String(err instanceof Error ? err.message : err)}` });
+      return;
+    }
+    if (this.audio) await this.audioStarted();
     this.timer = setInterval(() => this.refreshStatus(), 500);
     if (typeof window !== "undefined") {
       window.addEventListener("online", this.onNetwork);
@@ -157,7 +208,32 @@ export class Phone {
     this.set({ ready: true, versions: { ...this.snap.versions, library: `${lib.version} ${lib.sha256.slice(0, 8)}` } });
   }
 
+  /** Builds the sound transport; the AudioContext it creates may start because a tap led here. */
+  private audioTransport(): Transport {
+    this.set({ mic: "starting", error: null });
+    const { transport, io } = createWebAudioTransport(this.options.audio);
+    this.audio = { transport, io, wake: new ScreenWakeLock() };
+    return transport;
+  }
+
+  private async audioStarted(): Promise<void> {
+    const a = this.audio;
+    if (!a) return;
+    let last = 0;
+    a.transport.onLevel((l) => {
+      const now = Date.now();
+      if (now - last < 100) return; // ten updates a second are plenty for a dot
+      last = now;
+      this.set({ micLevel: l.threshold > 0 ? l.level / l.threshold : 0 });
+    });
+    const wakeLock = await a.wake.acquire();
+    this.set({ mic: "on", audio: { ...this.snap.audio!, device: a.io.device?.label ?? null, sampleRate: a.io.sampleRate, wakeLock } });
+  }
+
   stop(): void {
+    this.audio?.wake.release();
+    void this.audio?.io.close().catch(() => {});
+    this.audio = null;
     this.link?.stop();
     this.link = null;
     this.transport = null;
@@ -246,7 +322,15 @@ export class Phone {
     link.events.on("verified", (e) => {
       if (!e.ok) this.set({ error: "The screen differs from what the laptop sent; the laptop was told" });
     });
-    link.events.on("sending", (e) => this.setStatus({ sending: e.active ? e.bytes : null }));
+    link.events.on("sending", (e) => {
+      const now = Date.now();
+      if (e.active) {
+        if (this.status.sending === null) this.sendStartedAt = now;
+        this.setStatus({ sending: e.bytes });
+      } else {
+        this.setStatus({ sending: null, ...resumeFlashes(this.status, this.sendStartedAt, now) });
+      }
+    });
     link.events.on("error", (e) => this.set({ error: e.source === "remote" ? `Laptop: ${e.text}` : e.text }));
   }
 }

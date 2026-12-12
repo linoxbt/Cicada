@@ -44,3 +44,17 @@ export function statusOf(s: StatusInput): Status {
   if (recent(s.newSessionAt)) return { text: "New session", tone: "done" };
   return { text: "Listening", tone: "idle" };
 }
+
+/**
+ * Restarts the flashes that a burst of sending covered up, so each is seen for its full time.
+ * Over sound the phone's HELLO_ACK and ACK play for longer than FLASH_MS straight after a message
+ * completes; without this, "Received …" would never show.
+ */
+export function resumeFlashes(s: Omit<StatusInput, "now">, sendStartedAt: number, now: number): Pick<StatusInput, "completed" | "newSessionAt"> {
+  // A flash was covered if it still had time left when the burst began, or began during it.
+  const covered = (at: number | null) => at !== null && at + FLASH_MS > sendStartedAt;
+  return {
+    completed: s.completed && covered(s.completed.at) ? { ...s.completed, at: now } : s.completed,
+    newSessionAt: covered(s.newSessionAt) ? now : s.newSessionAt,
+  };
+}

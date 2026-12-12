@@ -30,7 +30,10 @@ export function App({ model }: { model: SenderConsole }) {
         <Hud s={s} />
         <h2>Frames</h2>
         <FrameLog s={s} />
-        <button onClick={() => model.dropNext(2)}>Drop next 2 frames</button>
+        <div className="row">
+          <button onClick={() => model.dropNext(2)}>Drop next 2 frames</button>
+          <CopyLog s={s} />
+        </div>
       </section>
     </div>
   );
@@ -61,14 +64,25 @@ function TopBar({ s, model }: { s: Snapshot; model: SenderConsole }) {
       <label>
         Transport{" "}
         <select aria-label="Transport" value={s.transport} onChange={(e) => void model.setTransport(e.target.value as TransportKind)}>
+          <option value="audio">sound (speaker and microphone)</option>
           <option value="loopback">loopback (in this page)</option>
           <option value="broadcast">broadcast (other tab)</option>
         </select>
       </label>
       {slider("loss", "Loss")}
-      {slider("reorder", "Reorder")}
-      {slider("duplicate", "Duplicate")}
-      {s.health && <span className="muted mono">{s.health.link.protocol} · {s.health.link.frameMax} B frames</span>}
+      {s.transport !== "audio" && slider("reorder", "Reorder")}
+      {s.transport !== "audio" && slider("duplicate", "Duplicate")}
+      {s.audio && (
+        <span className="muted mono" data-testid="mic">
+          <span className={`dot ${s.audio.busy ? "on" : ""}`} style={s.audio.busy ? undefined : { opacity: 0.25 + 0.75 * Math.min(1, s.audio.level) }} /> mic {s.audio.mic}
+          {s.audio.sampleRate ? ` · ${s.audio.sampleRate / 1000} kHz` : ""}
+        </span>
+      )}
+      {s.health && (
+        <span className="muted mono">
+          {s.health.link.protocol} · DSS {s.health.link.dss ? "on" : "off"} · vol {s.health.link.volume} · {s.health.link.frameMax} B frames
+        </span>
+      )}
     </header>
   );
 }
@@ -164,6 +178,20 @@ function Hud({ s }: { s: Snapshot }) {
       {row("Effective rate", rate !== null ? `${rate.toFixed(1)} B/s` : "–")}
       {row("Phone sent", `${fmt(s.phoneBytes)} B total`)}
     </div>
+  );
+}
+
+/** The over-the-air checklist (docs/GATE_C.md) asks for this: the laptop's view of the run. */
+function CopyLog({ s }: { s: Snapshot }) {
+  const [copied, setCopied] = useState(false);
+  const log = () =>
+    JSON.stringify(
+      { at: new Date().toISOString(), transport: s.transport, link: s.health?.link ?? null, audio: s.audio, synced: s.synced, message: s.message, phoneBytes: s.phoneBytes, chips: s.chips, frames: s.frames, error: s.error },
+      null,
+      1,
+    );
+  return (
+    <button onClick={() => void navigator.clipboard.writeText(log()).then(() => setCopied(true), () => setCopied(false))}>{copied ? "Copied" : "Copy log"}</button>
   );
 }
 

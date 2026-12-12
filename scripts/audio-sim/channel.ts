@@ -215,7 +215,7 @@ export interface ChannelResult {
 /** Caches impulse responses by room geometry; they take a moment to build. */
 const rirCache = new Map<string, Float32Array>();
 
-function rirFor(room: Room, distanceM: number): Float32Array {
+export function rirFor(room: Room, distanceM: number): Float32Array {
   const key = `${room.size.join("x")}|${room.rt60}|${distanceM}`;
   let h = rirCache.get(key);
   if (!h) {

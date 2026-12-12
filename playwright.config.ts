@@ -1,6 +1,7 @@
 // Browser tests. The audio spike test feeds Chromium a generated WAV as its microphone
 // (scripts/audio-spike/e2e/fixture.ts), so the whole capture → worklet → decode path runs headless.
 import { defineConfig, devices } from "@playwright/test";
+import { SOUND_WAV } from "./apps/receiver/e2e/sound-fixture";
 import { FIXTURE_WAV } from "./scripts/audio-spike/e2e/fixture";
 
 const SPIKE_PORT = 5174;
@@ -45,7 +46,21 @@ export default defineConfig({
     {
       name: "gate-b",
       testMatch: ["apps/**/e2e/**/*.spec.ts"],
+      testIgnore: ["**/sound.spec.ts"],
       use: { ...devices["Desktop Chrome"], baseURL: `http://localhost:${GATE_B.sender}` },
+    },
+    {
+      // The phone page on its own server, hearing the first screen through a fake microphone.
+      name: "phone-sound",
+      testMatch: ["apps/receiver/e2e/sound.spec.ts"],
+      use: {
+        ...devices["Desktop Chrome"],
+        baseURL: `http://localhost:${GATE_B.receiver}`,
+        permissions: ["microphone"],
+        launchOptions: {
+          args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", `--use-file-for-fake-audio-capture=${SOUND_WAV}`],
+        },
+      },
     },
   ],
   webServer: [

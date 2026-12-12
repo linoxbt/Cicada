@@ -10,7 +10,12 @@ export function App({ phone }: { phone: Phone }) {
     <div className="phone">
       <header className="bar" aria-live="polite">
         <div className="bar-row">
-          <span className={`dot ${s.level ? "on" : ""}`} aria-hidden />
+          <span
+            className={`dot ${s.level ? "on" : ""}`}
+            style={s.mic === "on" && !s.level ? { opacity: 0.25 + 0.75 * Math.min(1, s.micLevel) } : undefined}
+            aria-hidden
+            data-testid="mic-dot"
+          />
           <span key={s.status.text} className={`status ${s.status.tone}`} data-testid="status">
             {s.status.text}
           </span>
@@ -34,12 +39,51 @@ export function App({ phone }: { phone: Phone }) {
         ) : (
           <div className="empty">
             <div className="wordmark">Cicada</div>
-            <p>{s.ready ? "Waiting for the laptop. Keep this page open." : "Starting…"}</p>
+            {phone.needsGesture && s.mic !== "on" ? <Listen phone={phone} s={s} /> : <p>{s.ready ? "Waiting for the laptop. Keep this page open." : "Starting…"}</p>}
           </div>
         )}
       </main>
       <Details s={s} />
     </div>
+  );
+}
+
+/** Sound needs a tap before the browser lets the page use the microphone and speaker. */
+function Listen({ phone, s }: { phone: Phone; s: Snapshot }) {
+  const busy = s.mic === "starting";
+  return (
+    <>
+      <p>Put the phone near the laptop, screen up. It hears the laptop through the microphone, and answers through the speaker.</p>
+      <button className="listen" onClick={() => void phone.start()} disabled={busy} data-testid="listen">
+        {busy ? "Starting…" : s.mic === "denied" || s.mic === "failed" ? "Try again" : "Start listening"}
+      </button>
+      {s.audio && <p className="sub mono">{s.audio.settings}</p>}
+      {s.error && <p className="error">{s.error}</p>}
+    </>
+  );
+}
+
+/** The over-the-air checklist (docs/GATE_C.md) asks for this: the phone's view of the run. */
+function CopyLog({ s }: { s: Snapshot }) {
+  const [copied, setCopied] = useState(false);
+  const log = () =>
+    JSON.stringify(
+      { at: new Date().toISOString(), transport: s.transport, audio: s.audio, mic: s.mic, session: s.session, status: s.status.text, bytesIn: s.bytesIn, bytesOut: s.bytesOut, chips: s.chips, frames: s.frames, versions: s.versions, error: s.error },
+      null,
+      1,
+    );
+  return (
+    <button
+      className="copy"
+      onClick={() =>
+        void navigator.clipboard.writeText(log()).then(
+          () => setCopied(true),
+          () => setCopied(false),
+        )
+      }
+    >
+      {copied ? "Copied" : "Copy log"}
+    </button>
   );
 }
 
@@ -62,6 +106,20 @@ function Details({ s }: { s: Snapshot }) {
           <dl className="facts mono">
             <dt>Transport</dt>
             <dd>{s.transport}</dd>
+            {s.audio && (
+              <>
+                <dt>Audio</dt>
+                <dd>{s.audio.settings}</dd>
+                <dt>Microphone</dt>
+                <dd>
+                  {s.mic}
+                  {s.audio.sampleRate ? ` · ${s.audio.sampleRate / 1000} kHz` : ""}
+                  {s.audio.device ? ` · ${s.audio.device}` : ""}
+                </dd>
+                <dt>Screen</dt>
+                <dd>{s.mic === "on" ? (s.audio.wakeLock ? "kept on" : "may sleep: keep it awake") : "–"}</dd>
+              </>
+            )}
             <dt>Session</dt>
             <dd>{s.session ?? "–"}</dd>
             <dt>Library</dt>
@@ -72,6 +130,7 @@ function Details({ s }: { s: Snapshot }) {
             <dd>{s.bytesOut} B</dd>
           </dl>
           {s.error && <p className="error">{s.error}</p>}
+          <CopyLog s={s} />
           <ol className="frames mono" aria-label="Frame log">
             {s.frames.slice(0, 30).map((f) => (
               <li key={f.id} className={f.direction}>
