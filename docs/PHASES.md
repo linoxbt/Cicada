@@ -62,6 +62,13 @@ This file splits [SPEC.md](SPEC.md) into eight phases, 0 to 7. They follow the b
   - An acceptance pass runs 10 tries per prompt on the winner (M2).
   - The scoring logic is unit-tested without the network.
 
+**Status (Dec 12).** Built and tested:
+- the workspace, `@cicada/library`, `pnpm gen` and the server's tools
+- the model call, prompt building, output cleaning and validation shared with the benchmark
+- `pnpm bench:models`
+
+The model run itself waits on the Nebius account (see Owner).
+
 **Exit.** The library parses Examples 1 and 2 and the children-under-five patch with zero errors in a test, and the committed prompt matches a fresh generation. The model is chosen and recorded in `docs/BENCHMARKS.md` (M2's acceptance: at least 9/10 clean parses per prompt).
 
 **Owner**

@@ -8,7 +8,7 @@ AI interfaces that travel over sound to phones with no internet, built on OpenUI
 
 ## Requirements
 
-Node 20 or later and pnpm 10 (`corepack enable`).
+Node 22 or later and pnpm 10 (`corepack enable`).
 
 ## Audio spike (Phase 0)
 
@@ -21,10 +21,18 @@ pnpm spike:build    # static build in dist/audio-spike/
 
 The over-the-air procedure is in [docs/BENCHMARKS.md](docs/BENCHMARKS.md#3-over-the-air-gate-a). Tested on Android Chrome first; iOS Safari is untested.
 
+## Library, prompt and model (Phase 1)
+
+```sh
+pnpm gen                                         # regenerate the system prompt and spec after a library change
+pnpm bench:models --list                         # needs NEBIUS_API_KEY in .env
+pnpm bench:models --models a,b,c --runs 3        # screening; then --runs 10 on the winner (M2)
+```
+
 ## Checks
 
 ```sh
 pnpm typecheck
-pnpm test           # unit tests, including ggwave encode → decode in Node
+pnpm test           # unit tests: spike, library, server tools and model call, benchmark scoring
 pnpm test:e2e       # Chromium with a fake microphone playing a recorded sweep
 ```

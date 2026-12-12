@@ -4,6 +4,7 @@ Measured numbers only. Each section says how its numbers were produced so they c
 
 - **Gate A status:** pending. Everything that runs without air is built and passing; the over-the-air sweep (§3) needs a laptop and an Android phone.
 - **Chosen setting:** not yet. `CICADA_PROTOCOL`, `CICADA_VOLUME` and `FRAME_MAX` are set from §3's results.
+- **Model:** not yet chosen. The benchmark is built and tested, and it runs once the Nebius account exists (Phase 1, Owner). See §6.
 
 ## 1. Airtime (exact, no air needed)
 
@@ -88,11 +89,39 @@ Found while building the spike, Dec 11–12, in Node and headless Chromium:
 - **Signed output.** `decode()` returns a signed `Int8Array`, so the wrapper views it as `Uint8Array`.
 - **No length check.** `encode()` accepts more than 140 bytes without an error, so the wrapper enforces the limit.
 
-## 5. Test coverage (no air)
+## 5. Test coverage
 
 | check | command | result (Dec 12) |
 |---|---|---|
-| Unit tests: frame format, CRC-8, statistics, WAV writer, ggwave round-trips at 48 and 44.1 kHz | `pnpm test` | 33 passed |
+| Unit tests: spike 33 (frame format, CRC-8, statistics, WAV writer, ggwave at 48 and 44.1 kHz), library 15, server 35 (tools, prompt, validation, model call over HTTP), benchmark scoring 9 | `pnpm test` | 92 passed |
 | Chromium with a fake microphone: self-test, receive of a recorded sweep (plain and DSS), send | `pnpm test:e2e` | 3 passed |
 | Type check (strict) | `pnpm typecheck` | clean |
 | Production build | `pnpm spike:build` | builds to `dist/audio-spike/`, with the AudioWorklet as a separate file |
+
+## 6. Model choice (Phase 1, M2)
+
+`pnpm bench:models` sends the 10 prompts (SPEC §14) to Nebius models with exactly the server's first-turn request:
+- the generated system prompt with the four tools
+- temperature 0.2
+- at most 900 output tokens
+
+It cleans and validates each answer with the server's own code (`apps/server/src/prompt.ts`, `validate.ts`), and ranks the models.
+
+**Clean program:** non-empty, has a root, zero non-warning parser errors, and every `Query`/`Mutation` names one of the four tools. The tool-name check is stricter than SPEC §5, because an invented tool fails at runtime with `tool-not-found`.
+
+**Ranking (SPEC §5):** fewest unclean programs (as a rate), then fewest output tokens.
+
+**Acceptance (M2):** every prompt is clean at least 9 times in 10, so the winner needs 10 runs per prompt.
+
+### Procedure
+
+1. `pnpm bench:models --list` to see the model ids on the account.
+2. Screening: `pnpm bench:models --models <a>,<b>,<c> --runs 3`. That is 90 calls, with candidates from SPEC §5: a DeepSeek V3, a Llama 3.3 70B Instruct and a Qwen instruct model.
+3. Acceptance: `pnpm bench:models --models <winner> --runs 10`. That is 100 calls.
+4. Set `NEBIUS_MODEL` in `.env` and copy the acceptance table here.
+
+Every answer is kept in `docs/bench/models-<time>.jsonl`. Phase 2 reuses these answers for the corpus.
+
+### Results
+
+Not run yet.
