@@ -6,7 +6,7 @@ import { EXAMPLE_FIRST_SCREEN, EXAMPLE_PATCH } from "./examples";
 import { canonicalJson, libraryHash, LIBRARY_VERSION } from "./hash";
 import { KEEP, library, promptOptions } from "./library";
 import { turnPromptOptions } from "./promptOptions";
-import { TOOL_NAMES, TOOL_SPECS, isToolName, toolContracts } from "./tools";
+import { READ_ONLY_TOOLS, RESULT_MAX_ROWS, TOOL_NAMES, TOOL_SPECS, isToolName, toolContracts, trimToolResult } from "./tools";
 
 const generated = (name: string) => readFileSync(new URL(`../generated/${name}`, import.meta.url), "utf8");
 const spec = JSON.parse(generated("system-prompt.spec.json")) as LibrarySpec;
@@ -153,5 +153,24 @@ describe("library hash", () => {
     const one = await libraryHash({ a: 1, b: 2 });
     expect(await libraryHash({ b: 2, a: 1 })).toEqual(one);
     expect((await libraryHash({ a: 1, b: 3 })).sha256).not.toBe(one.sha256);
+  });
+});
+
+describe("tool results on the way back (SPEC §13)", () => {
+  it("keeps at most five rows, rounds numbers to one decimal, and drops undeclared fields", () => {
+    const rows = Array.from({ length: 8 }, (_, i) => ({ name: `Clinic ${i}`, km: i + 0.123456, open: true, phoneNumber: "555" }));
+    const out = trimToolResult("list_clinics", { rows, extra: 1 }) as { rows: Record<string, unknown>[] };
+    expect(Object.keys(out)).toEqual(["rows"]);
+    expect(out.rows).toHaveLength(RESULT_MAX_ROWS);
+    expect(out.rows[2]).toEqual({ name: "Clinic 2", km: 2.1, open: true });
+  });
+
+  it("leaves results that are already small unchanged", () => {
+    expect(trimToolResult("register_household", { id: "H-0042", packs: 3 })).toEqual({ id: "H-0042", packs: 3 });
+    expect(trimToolResult("not_a_tool", { a: 1.234 })).toEqual({ a: 1.234 });
+  });
+
+  it("marks the three read tools as read-only, and only them", () => {
+    expect([...READ_ONLY_TOOLS].sort()).toEqual(["list_clinics", "registrations_summary", "relief_stock"]);
   });
 });

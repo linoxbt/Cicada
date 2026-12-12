@@ -55,3 +55,17 @@ html, body { margin: 0; background: var(--bg); color: var(--text); }
 .copy { font: inherit; font-size: 0.8rem; background: none; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 0.3rem 0.7rem; margin: 0.5rem 0; cursor: pointer; }
 .listen-bar { display: flex; align-items: center; gap: 0.75rem; padding: 0.5rem 1rem; background: var(--panel); border-bottom: 1px solid var(--line); font-size: 0.9rem; color: var(--muted); }
 .listen-bar .listen { margin: 0 0 0 auto; padding: 0.45rem 1.1rem; font-size: 0.95rem; background: var(--green); color: var(--bg); }
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 5.5rem;
+  transform: translateX(-50%);
+  background: #1b211f;
+  color: #f2f4f3;
+  border: 1px solid #2c3532;
+  border-radius: 999px;
+  padding: 0.5rem 1rem;
+  font-size: 0.9rem;
+  animation: fade 0.2s ease-out;
+}

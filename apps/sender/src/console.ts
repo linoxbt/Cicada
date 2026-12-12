@@ -9,7 +9,7 @@
 // audio and broadcast, the mirror shows what was sent.
 
 import { measureMessage } from "@cicada/bench";
-import { TOOL_NAMES } from "@cicada/library/tools";
+import { READ_ONLY_TOOLS, TOOL_NAMES, trimToolResult } from "@cicada/library/tools";
 import {
   type PhoneActionEvent,
   ReceiverLink,
@@ -89,6 +89,8 @@ export interface Snapshot {
   /** Audio: the microphone's state and its band level against the busy threshold (0–1+). */
   audio: { mic: "starting" | "on" | "failed"; level: number; busy: boolean; sampleRate: number | null; device: string | null } | null;
   impairment: Impairment;
+  /** Rehearsal: the statement whose first transmission will be lost, if armed. */
+  loseArmed: string | null;
   health: Health | null;
   healthError: string | null;
   busy: boolean;
@@ -145,6 +147,47 @@ class OutboundLoss implements Transport {
   }
 }
 
+/**
+ * Rehearsal for the demo's dropout moment (DEMO.md, A10) without covering a microphone: while
+ * `dark`, nothing the laptop sends reaches the air. The console darkens it for the first
+ * transmission of one named statement, so that statement is lost and the NACK brings it back.
+ */
+class OutboundGate implements Transport {
+  dark = false;
+  constructor(private readonly inner: Transport) {}
+  get name() {
+    return this.inner.name;
+  }
+  get mtu() {
+    return this.inner.mtu;
+  }
+  start() {
+    return this.inner.start();
+  }
+  send(b: Uint8Array): Promise<void> {
+    return this.dark ? Promise.resolve() : this.inner.send(b);
+  }
+  onFrame(cb: (b: Uint8Array) => void) {
+    return this.inner.onFrame(cb);
+  }
+  onBusyChange(cb: (busy: boolean) => void) {
+    return this.inner.onBusyChange(cb);
+  }
+  stop() {
+    this.inner.stop();
+  }
+}
+
+/** A tool result in a few words for the turn log: an id, or a row count. */
+function brief(d: unknown): string {
+  if (d && typeof d === "object") {
+    const o = d as Record<string, unknown>;
+    if (typeof o.id === "string") return `→ ${o.id}`;
+    if (Array.isArray(o.rows)) return `→ ${o.rows.length} rows`;
+  }
+  return "→ ok";
+}
+
 export class SenderConsole {
   private snap: Snapshot;
   private listeners = new Set<() => void>();
@@ -152,9 +195,12 @@ export class SenderConsole {
   private ids = 0;
   private sender: SenderLink | null = null;
   private phone: ReceiverLink | null = null;
+  /** The loopback phone's tools: one provider per phone, so its cache lives as long as it does. */
+  private loopTools: Record<string, ToolFunction> | null = null;
   private phoneProgram = new ReceiverProgram();
   private sentProgram = new ReceiverProgram();
   private impairer: Impairer | null = null;
+  private gate: OutboundGate | null = null;
   private transports: Transport[] = [];
   private audioIo: WebAudioIO | null = null;
   /** Queued statement texts by msgId and name, for the broadcast-mode mirror. */
@@ -167,6 +213,7 @@ export class SenderConsole {
       transport: "loopback",
       audio: null,
       impairment: { loss: 0, reorder: 0, duplicate: 0 },
+      loseArmed: null,
       health: null,
       healthError: null,
       busy: false,
@@ -234,6 +281,11 @@ export class SenderConsole {
     this.impairer?.dropNext(n);
   }
 
+  /** Rehearsal: lose the first transmission of the next statement with this name (null disarms). */
+  loseStatement(name: string | null): void {
+    this.set({ loseArmed: name?.trim() || null });
+  }
+
   private async connect(kind: TransportKind): Promise<void> {
     const health = this.snap.health;
     if (!health) return;
@@ -255,6 +307,7 @@ export class SenderConsole {
       this.impairer = pair.impairer;
       senderTransport = pair.a;
       this.phone = new ReceiverLink({ transport: pair.b, identity: this.identity(health) });
+      this.loopTools = phoneToolProvider(this.phone, TOOL_NAMES, { readOnly: READ_ONLY_TOOLS });
       this.wirePhone(this.phone);
       this.transports = [pair.a, pair.b];
     } else {
@@ -263,8 +316,9 @@ export class SenderConsole {
       senderTransport = t;
       this.transports = [t];
     }
+    this.gate = new OutboundGate(senderTransport);
     this.sender = new SenderLink({
-      transport: senderTransport,
+      transport: this.gate,
       hello: { ...this.identity(health), protocolId: protocolId(health.link.protocol) },
     });
     this.wireSender(this.sender);
@@ -304,6 +358,7 @@ export class SenderConsole {
     this.phone?.stop();
     this.sender = null;
     this.phone = null;
+    this.loopTools = null;
     this.impairer = null;
     this.transports = [];
     this.phoneProgram = new ReceiverProgram();
@@ -333,10 +388,16 @@ export class SenderConsole {
     link.events.on("synced", () => this.set({ synced: true }));
     link.events.on("blocked", () => this.set({ blocked: true, error: "Receiver has a different Cicada version" }));
     link.events.on("statementSending", (e) => {
+      if (this.gate && this.snap.loseArmed === e.name) {
+        this.gate.dark = true;
+        this.set({ loseArmed: null });
+        this.turn("out", `✕ ${e.name} lost on purpose (rehearsal)`, "");
+      }
       this.chipBySeq.set(`${e.msgId}:${e.seq}`, `${e.msgId}:${e.name}`);
       this.chip(`${e.msgId}:${e.name}`, { state: "sending", seq: e.seq });
     });
     link.events.on("statementSent", (e) => {
+      if (this.gate) this.gate.dark = false;
       this.chip(`${e.msgId}:${e.name}`, { state: "sent" });
       const rec = this.sentTexts.get(e.msgId);
       const text = rec?.byName.get(e.name);
@@ -389,7 +450,7 @@ export class SenderConsole {
 
   /** In loopback mode the mirror is the phone: its taps and tool calls go over the air. */
   phoneTools(): Record<string, ToolFunction> | null {
-    return this.phone ? phoneToolProvider(this.phone, TOOL_NAMES) : null;
+    return this.loopTools;
   }
 
   /** A tap in the loopback phone; `defaults` are the program's declared state values. */
@@ -435,7 +496,10 @@ export class SenderConsole {
         body: JSON.stringify({ name, args, callKey: key }),
       });
       const r = (await res.json()) as { ok: true; data: unknown } | { ok: false; error: { message: string } };
-      this.sender?.sendRpcResult(msgId, callId, r.ok ? { ok: true, d: r.data } : { ok: false, e: r.error.message });
+      // Trimmed before it goes on the air: five rows, one decimal, declared fields (SPEC §13).
+      const body = r.ok ? ({ ok: true, d: trimToolResult(name, r.data) } as const) : ({ ok: false, e: r.error.message } as const);
+      this.turn("out", `> RPC ${name} ${r.ok ? brief(body.d) : `failed: ${r.error.message}`}`, "");
+      this.sender?.sendRpcResult(msgId, callId, body);
     } catch (err) {
       this.sender?.sendRpcResult(msgId, callId, { ok: false, e: `server unreachable: ${String(err)}` });
     }
@@ -536,7 +600,8 @@ export class SenderConsole {
     await fetch(`${this.api}/api/reset`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ sessionId: this.sessionId }),
+      // Reset starts the demo over: the server's records too, so the first household is H-0042.
+      body: JSON.stringify({ sessionId: this.sessionId, demoData: true }),
     }).catch(() => {});
     this.set({ turns: [], chips: [], frames: [], message: null, mirror: "", phoneBytes: 0, error: null, synced: false });
   }

@@ -4,12 +4,13 @@
 import { measureMessage, type ScreenBytes } from "@cicada/bench";
 import { library } from "@cicada/library";
 import { libraryHash } from "@cicada/library/hash";
-import { TOOL_NAMES } from "@cicada/library/tools";
+import { READ_ONLY_TOOLS, TOOL_NAMES } from "@cicada/library/tools";
 import {
   type PhoneActionEvent,
   ReceiverLink,
   ReceiverProgram,
   type ToolFunction,
+  OPEN_URL,
   actionPayload,
   phoneToolProvider,
   travels,
@@ -95,6 +96,8 @@ export interface Snapshot {
   chips: Chip[];
   frames: FrameEntry[];
   session: number | null;
+  /** A short note over the screen, such as "Link saved for later" (SPEC §13). */
+  toast: string | null;
   versions: { library: string; dictionary: string };
   error: string | null;
 }
@@ -157,6 +160,7 @@ export class Phone {
       chips: [],
       frames: [],
       session: this.restored?.session ?? null,
+      toast: null,
       versions: { library: "", dictionary: `#${DICT_ID} ${DICT_SHA256.slice(0, 8)}` },
       error: null,
     };
@@ -241,7 +245,7 @@ export class Phone {
     });
     this.transport = transport;
     this.link = link;
-    this.tools = phoneToolProvider(link, TOOL_NAMES);
+    this.tools = phoneToolProvider(link, TOOL_NAMES, { readOnly: READ_ONLY_TOOLS });
     this.wire(link, transport);
     try {
       await link.start();
@@ -303,9 +307,22 @@ export class Phone {
 
   /** A tap in the generated UI. `defaults` are the program's declared state values. */
   action(event: PhoneActionEvent, defaults: Readonly<Record<string, unknown>>): void {
+    if (!travels(event)) {
+      // A link: the phone is offline, so it is kept for later and costs no air (SPEC §13).
+      if (event.type === OPEN_URL) this.showToast("Link saved for later");
+      return;
+    }
     const link = this.link;
-    if (!link || !travels(event)) return;
+    if (!link) return;
     link.sendAction(actionPayload(event, defaults)).catch((err: unknown) => this.set({ error: `Not delivered: ${String(err instanceof Error ? err.message : err)}` }));
+  }
+
+  private toastTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private showToast(text: string): void {
+    if (this.toastTimer) clearTimeout(this.toastTimer);
+    this.set({ toast: text });
+    this.toastTimer = setTimeout(() => this.set({ toast: null }), FLASH_MS);
   }
 
   private log(direction: "in" | "out", f: Frame, bytes: number): void {

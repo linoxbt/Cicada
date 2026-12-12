@@ -34,6 +34,7 @@ export function App({ model }: { model: SenderConsole }) {
           <button onClick={() => model.dropNext(2)}>Drop next 2 frames</button>
           <CopyLog s={s} />
         </div>
+        <LoseStatement s={s} model={model} />
       </section>
     </div>
   );
@@ -178,7 +179,7 @@ function Hud({ s }: { s: Snapshot }) {
       {row(m?.mode === "patch" ? "JSON raw (whole screen)" : "JSON raw", m ? `${fmt(m.jsonRaw)} B` : "–", "json")}
       {row(m?.mode === "patch" ? "JSON deflated (whole screen)" : "JSON deflated", m ? `${fmt(m.jsonDeflated)} B` : "–", "json-deflated")}
       {row("Effective rate", rate !== null ? `${rate.toFixed(1)} B/s` : "–")}
-      {row("Phone sent", `${fmt(s.phoneBytes)} B total`)}
+      {row("Phone sent", `${fmt(s.phoneBytes)} B total`, "phone")}
     </div>
   );
 }
@@ -206,5 +207,25 @@ function FrameLog({ s }: { s: Snapshot }) {
         </li>
       ))}
     </ol>
+  );
+}
+
+/** Rehearses the demo's dropout (docs/DEMO.md) without covering the phone's microphone. */
+function LoseStatement({ s, model }: { s: Snapshot; model: SenderConsole }) {
+  const [name, setName] = useState("fCh");
+  return (
+    <form
+      className="row"
+      onSubmit={(e) => {
+        e.preventDefault();
+        model.loseStatement(s.loseArmed ? null : name);
+      }}
+    >
+      <label className="muted">
+        Lose statement{" "}
+        <input className="mono" aria-label="Statement to lose" value={name} onChange={(e) => setName(e.target.value)} size={6} disabled={s.loseArmed !== null} />
+      </label>
+      <button type="submit">{s.loseArmed ? `Armed: ${s.loseArmed} (disarm)` : "Arm"}</button>
+    </form>
   );
 }

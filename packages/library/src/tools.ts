@@ -62,8 +62,43 @@ export type ToolOutput<N extends ToolName> = z.infer<(typeof toolContracts)[N]["
 
 export const TOOL_NAMES = Object.keys(toolContracts) as ToolName[];
 
+/** Tools that only read (readOnlyHint): the phone caches and debounces them (SPEC §13). */
+export const READ_ONLY_TOOLS: ReadonlySet<ToolName> = new Set(TOOL_NAMES.filter((n) => toolContracts[n].annotations.readOnlyHint === true));
+
 export function isToolName(name: string): name is ToolName {
   return Object.hasOwn(toolContracts, name);
+}
+
+/** Rows a tool result may carry back to the phone (SPEC §13). */
+export const RESULT_MAX_ROWS = 5;
+
+const round1 = (n: number) => Math.round(n * 10) / 10;
+
+/** Walks a value along its schema: keeps declared fields, cuts arrays, rounds numbers. */
+function trimBySchema(schema: z.ZodType, value: unknown): unknown {
+  if (typeof value === "number") return Number.isFinite(value) ? round1(value) : value;
+  if (schema instanceof z.ZodArray && Array.isArray(value)) {
+    return value.slice(0, RESULT_MAX_ROWS).map((v) => trimBySchema(schema.element as z.ZodType, v));
+  }
+  if (schema instanceof z.ZodObject && value && typeof value === "object" && !Array.isArray(value)) {
+    const shape = schema.shape as Record<string, z.ZodType>;
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (Object.hasOwn(shape, k)) out[k] = trimBySchema(shape[k]!, v);
+    }
+    return out;
+  }
+  return value;
+}
+
+/**
+ * What the laptop sends back for a tool call (SPEC §13): at most RESULT_MAX_ROWS rows, numbers
+ * rounded to one decimal, and only the fields of the tool's output schema. That schema is the
+ * per-tool field list: it is all a program can read, because the system prompt describes
+ * results with it. Unknown tools pass through unchanged.
+ */
+export function trimToolResult(name: string, data: unknown): unknown {
+  return isToolName(name) ? trimBySchema(toolContracts[name].output, data) : data;
 }
 
 /**

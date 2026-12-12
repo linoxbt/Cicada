@@ -1,7 +1,8 @@
 // Tool implementations (SPEC §14). Arguments come from model-written programs running on a
 // remote device, so every call is validated against the contract's Zod input schema, and every
 // result against its output schema before it leaves the server.
-// Deduplication by RPC call key (SPEC §13) is added with the return path in Phase 6.
+// Deduplication by RPC call key (SPEC §13) is the CallCache in app.ts: a repeated call returns
+// the first result and never runs the tool twice.
 
 import { isToolName, toolContracts, type ToolInput, type ToolName, type ToolOutput } from "@cicada/library/tools";
 import { STOCK, type DemoStore } from "./store";

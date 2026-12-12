@@ -136,4 +136,16 @@ describe("/api/health and /api/reset", () => {
     await post(app, "/api/reset", { sessionId: "s" });
     expect(sessions.get("s")).toMatchObject({ program: "", history: [] });
   });
+
+  it("restarts the demo data only when asked", async () => {
+    const { app, store } = createApp({ streamer: null, model: "x", replay: false, link: LINK, log: () => {} });
+    const register = (key: string) => post(app, "/api/tool", { name: "register_household", args: { name: "Amina Bello", size: "5", need: "water" }, callKey: key });
+    expect(await (await register("1:1:0")).json()).toMatchObject({ ok: true, data: { id: "H-0042" } });
+    await post(app, "/api/reset", { sessionId: "s" });
+    expect(store.all).toHaveLength(1);
+    await post(app, "/api/reset", { sessionId: "s", demoData: true });
+    expect(store.all).toHaveLength(0);
+    // The same call key after a restart is a new call, and the counter starts over.
+    expect(await (await register("1:1:0")).json()).toMatchObject({ ok: true, data: { id: "H-0042" } });
+  });
 });

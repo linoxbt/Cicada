@@ -39,7 +39,9 @@ const turnBody = z.union([
 ]);
 const fixBody = z.object({ sessionId: z.string().min(1).max(100), statement: z.string().min(1).max(4000), errors: z.array(z.unknown()).max(50) });
 const toolBody = z.object({ name: z.string().min(1).max(100), args: z.unknown(), callKey: z.string().min(1).max(40) });
-const resetBody = z.object({ sessionId: z.string().min(1).max(100) });
+// demoData: also restart the demo's records (counter back to H-0042, no registrations) and
+// forget answered tool calls, so a rehearsed run and the live one show the same ids.
+const resetBody = z.object({ sessionId: z.string().min(1).max(100), demoData: z.boolean().optional() });
 
 export function createApp(deps: AppDeps) {
   const app = new Hono();
@@ -139,6 +141,10 @@ export function createApp(deps: AppDeps) {
     const input = await body(c.req.raw, resetBody);
     if (input instanceof Response) return input;
     sessions.reset(input.sessionId);
+    if (input.demoData) {
+      store.reset();
+      calls.clear();
+    }
     return c.json({ ok: true });
   });
 

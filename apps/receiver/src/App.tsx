@@ -56,6 +56,11 @@ export function App({ phone }: { phone: Phone }) {
           </div>
         )}
       </main>
+      {s.toast && (
+        <div className="toast" role="status" data-testid="toast">
+          {s.toast}
+        </div>
+      )}
       <Details s={s} />
     </div>
   );
