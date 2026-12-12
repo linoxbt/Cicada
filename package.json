@@ -7,7 +7,7 @@
   "type": "module",
   "packageManager": "pnpm@10.28.0",
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "scripts": {
     "spike": "vite --config scripts/audio-spike/vite.config.ts",
@@ -16,12 +16,14 @@
     "test:e2e": "playwright test",
     "typecheck": "tsc --noEmit -p tsconfig.json && pnpm -r --if-present typecheck",
     "spike:bench": "tsx scripts/audio-spike/bench-noair.ts",
-    "gen": "pnpm -C packages/library gen"
+    "gen": "pnpm -C packages/library gen",
+    "bench:models": "tsx --env-file-if-exists=.env scripts/bench-models.ts"
   },
   "dependencies": {
     "ggwave": "0.4.0"
   },
   "devDependencies": {
+    "@cicada/server": "workspace:*",
     "@playwright/test": "1.63.0",
     "@types/node": "^26.6.12",
     "@vitejs/plugin-basic-ssl": "^2.3.0",

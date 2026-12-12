@@ -9,9 +9,18 @@
   },
   "dependencies": {
     "@cicada/library": "workspace:*",
+    "@openuidev/lang-core": "1.3.0",
+    "openai": "^7.74.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^26.6.12"
+  },
+  "exports": {
+    "./model": "./src/model.ts",
+    "./prompt": "./src/prompt.ts",
+    "./validate": "./src/validate.ts",
+    "./tools": "./src/tools.ts",
+    "./store": "./src/store.ts"
   }
 }

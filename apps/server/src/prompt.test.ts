@@ -1,0 +1,56 @@
+import { EXAMPLE_FIRST_SCREEN, EXAMPLE_PATCH } from "@cicada/library";
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { cleanProgram, systemPrompt } from "./prompt";
+import { checkProgram } from "./validate";
+
+describe("systemPrompt", () => {
+  it("first-turn prompt is the committed system-prompt.txt", () => {
+    const committed = readFileSync(new URL("../../../packages/library/generated/system-prompt.txt", import.meta.url), "utf8");
+    expect(`${systemPrompt(false)}\n`).toBe(committed);
+  });
+
+  it("edit mode gives a different prompt, and both are cached", () => {
+    expect(systemPrompt(true)).not.toBe(systemPrompt(false));
+    expect(systemPrompt(true)).toBe(systemPrompt(true));
+  });
+});
+
+describe("cleanProgram", () => {
+  it("strips fences, prose and blank lines, and trims", () => {
+    const raw = "Here is your UI:\n```openui\n  root = Stack([a])\n\na = TextContent(\"hi\")  \n$v = 1\n```\nHope it helps!";
+    expect(cleanProgram(raw)).toBe('root = Stack([a])\na = TextContent("hi")\n$v = 1');
+  });
+
+  it("keeps a clean program unchanged", () => {
+    expect(cleanProgram(EXAMPLE_FIRST_SCREEN)).toBe(EXAMPLE_FIRST_SCREEN);
+  });
+
+  it("drops lines that only look like statements", () => {
+    expect(cleanProgram("- root = x\n1a = 2\n== 3\nok = 1")).toBe("ok = 1");
+  });
+});
+
+describe("checkProgram", () => {
+  it("counts the prompt's examples as clean", () => {
+    const r = checkProgram(EXAMPLE_FIRST_SCREEN);
+    expect(r).toMatchObject({ clean: true, hasRoot: true, errors: [], unknownTools: [], dynamicToolNames: [] });
+    expect(r.statementCount).toBe(14);
+  });
+
+  it("flags an invented tool name", () => {
+    const r = checkProgram(`${EXAMPLE_FIRST_SCREEN}\n${EXAMPLE_PATCH}`.replace('"list_clinics"', '"find_clinics"'));
+    expect(r.unknownTools).toEqual(["find_clinics"]);
+    expect(r.clean).toBe(false);
+  });
+
+  it("flags parser errors and unknown components", () => {
+    const r = checkProgram('root = Stack([m])\nm = Modal("x")');
+    expect(r.errors.map((e) => e.code)).toContain("unknown-component");
+    expect(r.clean).toBe(false);
+  });
+
+  it("does not count an empty answer as clean", () => {
+    expect(checkProgram("").clean).toBe(false);
+  });
+});
