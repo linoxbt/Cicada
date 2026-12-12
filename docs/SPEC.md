@@ -437,7 +437,7 @@ ok = reg.status == "success" ? Callout("success", "Registered", "Packs: " + ($sz
 
 ### Example 2: edit-mode patch after the action
 
-`root` keeps `frm`, so the form stays on screen with its typed values [A4]. Merged onto Example 1, the result parses with zero errors, and the merge result is the same in any statement order (checked Dec 11).
+`root` keeps `frm`, so the form stays on screen with its typed values [A4]. Merged onto Example 1, the result parses with zero errors, and it renders the same whatever order the patch statements arrive in (checked Dec 11). `mergeStatements` appends new statements in patch order, so the merged *text* can differ; compare parse results, not strings.
 
 ```
 root = Stack([hdr, frm, ok, cl])
