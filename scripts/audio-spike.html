@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0E1110" />
+    <title>Cicada · audio spike</title>
+    <style>
+      :root {
+        --bg: #0e1110; --panel: #161a19; --line: #2a302e; --text: #eef1ef; --dim: #9aa39f;
+        --green: #7bd389; --amber: #f2b84b; --red: #ff6b6b;
+        --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        color-scheme: dark;
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.45 system-ui, sans-serif; }
+      main { max-width: 980px; margin: 0 auto; padding: 16px 16px 64px; }
+      h1 { font-size: 22px; margin: 4px 0 2px; letter-spacing: 0.02em; }
+      h1 span { color: var(--dim); font-weight: 400; }
+      h2 { font-size: 17px; margin: 0 0 10px; }
+      .env { font: 13px var(--mono); color: var(--dim); margin-bottom: 14px; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+      .env b { color: var(--text); font-weight: 500; }
+      .banner { display: none; padding: 10px 12px; border: 1px solid var(--red); color: var(--red); border-radius: 8px; margin-bottom: 12px; font: 14px var(--mono); white-space: pre-wrap; }
+      .banner.show { display: block; }
+      .labels, .row { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: end; }
+      label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--dim); }
+      label.check { flex-direction: row; align-items: center; color: var(--text); font-size: 15px; gap: 6px; }
+      input, select, button { font: inherit; color: var(--text); background: #0b0d0c; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+      input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--green); }
+      input[type="number"] { width: 90px; }
+      button { cursor: pointer; background: #1d2321; min-height: 44px; }
+      button.primary { background: var(--green); color: #0e1110; border-color: var(--green); font-weight: 600; }
+      button:disabled { opacity: 0.45; cursor: not-allowed; }
+      .tabs { display: flex; gap: 8px; margin: 14px 0; }
+      .tabs button[aria-selected="true"] { border-color: var(--green); color: var(--green); }
+      section.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 14px; }
+      section.panel[hidden] { display: none; }
+      fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px 10px; margin: 0; }
+      legend { color: var(--dim); font-size: 13px; padding: 0 4px; }
+      .status { font: 15px var(--mono); margin: 12px 0 4px; min-height: 22px; }
+      .status.live { color: var(--green); }
+      .status.wait { color: var(--amber); }
+      .meter { height: 10px; background: #0b0d0c; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; margin: 8px 0; }
+      .meter > div { height: 100%; width: 0%; background: var(--green); transition: width 80ms linear; }
+      .meter.busy > div { background: var(--amber); }
+      .scroll { overflow-x: auto; }
+      table { width: 100%; border-collapse: collapse; font: 13px var(--mono); margin-top: 10px; }
+      th, td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+      th:first-child, td:first-child { text-align: left; }
+      th { color: var(--dim); font-weight: 500; }
+      td.good { color: var(--green); }
+      td.bad { color: var(--amber); }
+      .best { font: 14px var(--mono); color: var(--green); margin-top: 10px; min-height: 20px; }
+      .note { color: var(--dim); font-size: 13px; margin: 8px 0 0; }
+      .log { font: 12px var(--mono); color: var(--dim); max-height: 160px; overflow-y: auto; margin-top: 10px; white-space: pre; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Cicada <span>· audio spike</span></h1>
+      <div class="env" id="env">
+        <span>secure context <b id="env-secure">…</b></span>
+        <span>network <b id="env-online">…</b></span>
+        <span>audio <b id="env-rate">not started</b></span>
+        <span>ggwave <b id="env-gg">not loaded</b></span>
+      </div>
+      <div class="banner" id="banner" role="alert"></div>
+
+      <div class="labels">
+        <label>Device <input id="lbl-device" maxlength="24" /></label>
+        <label>Distance
+          <select id="lbl-distance"><option>0.5 m</option><option selected>1 m</option><option>2 m</option><option>other</option></select>
+        </label>
+        <label>Room
+          <select id="lbl-room"><option>quiet</option><option>background talk</option><option>screen locked</option><option>other</option></select>
+        </label>
+      </div>
+
+      <div class="tabs" role="tablist">
+        <button role="tab" id="tab-receive" aria-selected="true" aria-controls="panel-receive">Receive</button>
+        <button role="tab" id="tab-send" aria-selected="false" aria-controls="panel-send">Send</button>
+        <button role="tab" id="tab-selftest" aria-selected="false" aria-controls="panel-selftest">Self-test</button>
+      </div>
+
+      <section class="panel" id="panel-receive" role="tabpanel">
+        <h2>Receive</h2>
+        <div class="row">
+          <button class="primary" id="rx-start">Start listening</button>
+          <button id="rx-stop" disabled>Stop</button>
+          <button id="rx-reset">Clear results</button>
+          <button id="rx-csv-summary" disabled>Summary CSV</button>
+          <button id="rx-csv-frames" disabled>Frames CSV</button>
+        </div>
+        <div class="meter" id="rx-meter"><div></div></div>
+        <div class="status" id="rx-status">Idle</div>
+        <div class="scroll">
+          <table id="rx-table">
+            <thead>
+              <tr><th>setting</th><th>protocol</th><th>DSS</th><th>bytes</th><th>vol</th><th>recv / sent</th><th>success</th><th>exact</th><th>air ms</th><th>eff B/s</th><th>obs ms/frame</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="best" id="rx-best"></div>
+        <p class="note" id="rx-rejected"></p>
+        <p class="note" id="rx-shadows"></p>
+        <p class="note">Decodes all three audible protocols, with and without DSS, at once, so this side needs no settings. Keep the phone's screen on and the mic uncovered.</p>
+      </section>
+
+      <section class="panel" id="panel-send" role="tabpanel" hidden>
+        <h2>Send sweep</h2>
+        <div class="row">
+          <fieldset><legend>Protocols</legend>
+            <label class="check"><input type="checkbox" name="tx-protocol" value="AUDIBLE_NORMAL" checked />Normal</label>
+            <label class="check"><input type="checkbox" name="tx-protocol" value="AUDIBLE_FAST" checked />Fast</label>
+            <label class="check"><input type="checkbox" name="tx-protocol" value="AUDIBLE_FASTEST" checked />Fastest</label>
+          </fieldset>
+          <fieldset><legend>Frame bytes</legend>
+            <label class="check"><input type="checkbox" name="tx-size" value="20" checked />20</label>
+            <label class="check"><input type="checkbox" name="tx-size" value="60" checked />60</label>
+            <label class="check"><input type="checkbox" name="tx-size" value="120" checked />120</label>
+          </fieldset>
+          <fieldset><legend>Options</legend>
+            <label class="check"><input type="checkbox" id="tx-dss" />DSS</label>
+            <label class="check"><input type="checkbox" id="tx-binary" checked />0-255 pair</label>
+          </fieldset>
+        </div>
+        <div class="row" style="margin-top: 10px">
+          <label>Volume (1-50) <input type="number" id="tx-volume" min="1" max="50" value="25" /></label>
+          <label>Frames / setting <input type="number" id="tx-frames" min="1" max="255" value="20" /></label>
+          <label>Gap ms <input type="number" id="tx-gap" min="0" max="2550" step="10" value="150" /></label>
+          <label>Pause between settings ms <input type="number" id="tx-pause" min="0" max="10000" step="100" value="1500" /></label>
+        </div>
+        <div class="row" style="margin-top: 12px">
+          <button class="primary" id="tx-start">Start sweep</button>
+          <button id="tx-stop" disabled>Stop</button>
+          <button id="tx-csv" disabled>Sent CSV</button>
+        </div>
+        <div class="status" id="tx-status">Idle</div>
+        <p class="note" id="tx-estimate"></p>
+        <div class="log" id="tx-log"></div>
+      </section>
+
+      <section class="panel" id="panel-selftest" role="tabpanel" hidden>
+        <h2>Self-test (no audio)</h2>
+        <p class="note">Encodes and decodes every protocol and size inside this page, with and without DSS. Proves the WebAssembly bindings work on this device before any sound is involved.</p>
+        <div class="row" style="margin-top: 10px"><button class="primary" id="st-run">Run self-test</button></div>
+        <div class="status" id="st-status"></div>
+        <div class="scroll">
+          <table id="st-table">
+            <thead><tr><th>protocol</th><th>DSS</th><th>bytes</th><th>result</th><th>air ms</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="./audio-spike/app.ts"></script>
+  </body>
+</html>
