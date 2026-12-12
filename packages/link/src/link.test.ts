@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { type Frame, FrameType, RECEIVER_DIR, encodeFrame } from "@cicada/protocol";
+import { type Frame, FrameType, RECEIVER_DIR, encodeFrame, frame } from "@cicada/protocol";
 import { describe, expect, it } from "vitest";
 import { CopyCounter } from "./copies";
 import { createHarness, statementsOf, TEST_IDENTITY } from "./harness";
@@ -94,6 +94,38 @@ describe("recovery", () => {
     const c = await h.deliver(FIRST, false);
     expect(nacks).toEqual([[]]);
     expect(c!.missing).toEqual([]);
+    h.stop();
+  });
+
+  it("answers a NACK heard twice with one resend round", async () => {
+    const h = createHarness();
+    let dropped = false;
+    h.toReceiver.drop = (f) => f.type === FrameType.STMT && f.seq === 3 && !dropped && (dropped = true);
+    h.toSender.twice = (f) => f.type === FrameType.NACK; // the laptop hears every NACK twice
+    let resent = 0;
+    h.sender.events.on("frame", (e) => {
+      if (e.direction === "out" && e.frame.type === FrameType.STMT && e.frame.seq === 3) resent++;
+    });
+    await h.start();
+    const c = await h.deliver(FIRST, false);
+    expect(c).toMatchObject({ missing: [], rounds: 1 });
+    expect(resent).toBe(2); // the first send and one resend, not two rounds
+    h.stop();
+  });
+
+  it("stops resending a message once it is ACKed", async () => {
+    const h = createHarness();
+    await h.start();
+    const c = await h.deliver(FIRST, false);
+    // A NACK that arrives late, after the ACK, must not start a resend round.
+    let resends = 0;
+    h.sender.events.on("frame", (e) => {
+      if (e.direction === "out" && e.frame.type === FrameType.STMT) resends++;
+    });
+    const late = frame({ dir: RECEIVER_DIR, type: FrameType.NACK, session: h.receiver.sessionByte!, msgId: c!.msgId, payload: new Uint8Array([0x08, 0x02]) }); // statements 3 and 9
+    h.toSender.inject(late);
+    await h.run(30_000);
+    expect(resends).toBe(0);
     h.stop();
   });
 
@@ -229,7 +261,7 @@ describe("a room that loses one exact sound every time (A16)", () => {
 
   it("numbers copies per control frame, and never touches a statement's seq", () => {
     const copies = new CopyCounter();
-    const end = { dir: 0, type: FrameType.END, session: 7, msgId: 2, seq: 0, patch: false, codec: 0, last: true, frag: 0, payload: new Uint8Array(6) };
+    const end = frame({ dir: 0, type: FrameType.END, session: 7, msgId: 2, payload: new Uint8Array(6) });
     expect([0, 1, 2].map(() => copies.stamp(end).seq)).toEqual([0, 1, 2]);
     expect(copies.stamp({ ...end, msgId: 3 }).seq).toBe(0); // another message starts again
     const stmt = { ...end, type: FrameType.STMT, seq: 5 };

@@ -94,6 +94,10 @@ interface Stored {
   end: Frame | null;
   /** NACKs received for this message; each resend round sends one more copy (max 3). */
   nacks: number;
+  /** The last NACK handled, as `seq:bitmap`: the same copy heard twice is one NACK (A16 copy numbers). */
+  lastNack: string | null;
+  /** The receiver ACKed: it has everything, or gave up. No more resends. */
+  acked: boolean;
 }
 
 interface Outbound {
@@ -220,7 +224,7 @@ export class SenderLink {
       patch: opts.patch,
       queue: new SendQueue<OutStatement>(),
       texts: [],
-      stored: { msgId, frames: new Map(), alt: new Map(), sends: new Map(), end: null, nacks: 0 },
+      stored: { msgId, frames: new Map(), alt: new Map(), sends: new Map(), end: null, nacks: 0, lastNack: null, acked: false },
       ended: false,
       more: new Signal(),
       sent,
@@ -301,7 +305,13 @@ export class SenderLink {
 
     switch (f.type) {
       case FrameType.ACK:
-        if (this.isAnswerToStored(f)) this.answer(f.msgId, () => this.events.emit("acked", { msgId: f.msgId }));
+        if (this.isAnswerToStored(f)) {
+          // Resends still queued from earlier NACKs are moot now; they would only hold up the
+          // receiver's own frames (its tool calls wait for a quiet channel).
+          this.store.get(f.msgId)!.acked = true;
+          this.jobs = this.jobs.filter((j) => !(j.kind === "resend" && j.msgId === f.msgId));
+          this.answer(f.msgId, () => this.events.emit("acked", { msgId: f.msgId }));
+        }
         return;
       case FrameType.NACK:
         if (this.isAnswerToStored(f)) this.onNack(f);
@@ -338,6 +348,12 @@ export class SenderLink {
   private onNack(f: Frame): void {
     const missing = decodeNack(f.payload);
     const stored = this.store.get(f.msgId)!;
+    // A repeated NACK carries the next copy number in seq; the same seq and bitmap again is the
+    // same transmission heard twice (an echo, or a duplicating channel). Answering it would cost
+    // a whole extra resend round and raise the copy count for nothing.
+    const id = `${f.seq}:${[...f.payload].join(",")}`;
+    if (stored.lastNack === id || stored.acked) return;
+    stored.lastNack = id;
     const seqs = missing.filter((s) => stored.frames.has(s));
     stored.nacks++;
     this.answer(f.msgId, () => this.events.emit("nacked", { msgId: f.msgId, missing }));
@@ -549,13 +565,14 @@ export class SenderLink {
    */
   private async resend(msgId: number, seqs: Set<number>): Promise<void> {
     const stored = this.store.get(msgId);
-    if (!stored?.end) return;
+    if (!stored?.end || stored.acked) return;
     const copies = Math.min(MAX_RESEND_COPIES, Math.max(1, stored.nacks));
     const order = [...seqs].filter((s) => stored.frames.has(s)).sort((a, b) => a - b);
     const frames: Frame[] = [];
     for (let i = 0; i < copies; i++) frames.push(...order.flatMap((s) => this.nextFrames(stored, s)));
     for (let i = 0; i < copies; i++) frames.push(stored.end);
-    await this.transmit(frames);
+    await this.transmit(frames, () => stored.acked);
+    if (stored.acked) return;
     if (!(await this.awaitWindow(msgId))) await this.probe(msgId);
   }
 
@@ -633,10 +650,11 @@ export class SenderLink {
     });
   }
 
-  private async transmit(frames: Frame[]): Promise<number> {
+  /** Sends frames in order; `stop` is checked before each one. */
+  private async transmit(frames: Frame[], stop: () => boolean = () => false): Promise<number> {
     let bytes = 0;
     this.events.emit("sending", { active: true, bytes: 0 });
-    for (let i = 0; i < frames.length; i++) bytes += await this.transmitOne(frames[i]!, i > 0);
+    for (let i = 0; i < frames.length && !stop(); i++) bytes += await this.transmitOne(frames[i]!, i > 0);
     this.events.emit("sending", { active: false, bytes });
     return bytes;
   }

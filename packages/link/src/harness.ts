@@ -2,7 +2,7 @@
 // ReceiverLink joined by a loopback pair on a VirtualClock, with a seeded random source so
 // every run can be replayed from its seed.
 
-import { DICT_ID, DICT_SHA256, type Frame, decodeFrame, hash4FromHex, minify, splitStatements } from "@cicada/protocol";
+import { DICT_ID, DICT_SHA256, type Frame, decodeFrame, encodeFrame, hash4FromHex, minify, splitStatements } from "@cicada/protocol";
 import { type Impairment, NO_IMPAIRMENT, type Transport, VirtualClock, createLoopbackPair } from "@cicada/transport";
 import { ReceiverProgram } from "./program";
 import { ReceiverLink } from "./receiver";
@@ -28,9 +28,10 @@ export function statementsOf(program: string): OutStatement[] {
   return splitStatements(program).map((s) => ({ name: s.name, text: minify(s.text) }));
 }
 
-/** Drops frames heard by one side when `drop` says so (tests aim at specific frames). */
+/** Drops, or delivers twice, frames heard by one side (tests aim at specific frames). */
 export class FilterTransport implements Transport {
   drop: (f: Frame) => boolean = () => false;
+  twice: (f: Frame) => boolean = () => false;
   constructor(private readonly inner: Transport) {}
   get name() {
     return this.inner.name;
@@ -44,11 +45,19 @@ export class FilterTransport implements Transport {
   send(b: Uint8Array) {
     return this.inner.send(b);
   }
+  private listeners: Array<(b: Uint8Array) => void> = [];
+  /** Delivers a frame as if it had been heard, without it being sent. */
+  inject(f: Frame) {
+    const b = encodeFrame(f, this.inner.mtu);
+    for (const cb of this.listeners) cb(b);
+  }
   onFrame(cb: (b: Uint8Array) => void) {
+    this.listeners.push(cb);
     return this.inner.onFrame((b) => {
       const f = decodeFrame(b, this.inner.mtu);
       if (f && this.drop(f)) return;
       cb(b);
+      if (f && this.twice(f)) cb(b);
     });
   }
   onBusyChange(cb: (busy: boolean) => void) {
