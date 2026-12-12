@@ -318,6 +318,14 @@ export interface Verdict {
   closest: PooledRow | null;
   /** The chosen setting at every other condition it was tried in. */
   elsewhere: PooledRow[];
+  /**
+   * The passing setting whose worst result in the other conditions is best (ties: faster).
+   * Shown as the fallback for rooms harder than the one the gate was decided in; null when
+   * it is the chosen setting or nothing passes.
+   */
+  fallback: PooledRow | null;
+  /** Worst success of each row's setting across the other conditions it was tried in (1 if none). */
+  worstElsewhere: (r: PooledRow) => number;
   /** Settings for .env (SPEC §6); null when the gate fails. */
   env: { CICADA_PROTOCOL: SpikeProtocol; CICADA_DSS: "on" | "off"; CICADA_VOLUME: number; CICADA_FRAME_MAX: number } | null;
 }
@@ -338,12 +346,29 @@ export function decide(rows: readonly PooledRow[], room = "quiet"): Verdict {
       ? `random-payload settings at ${GATE.distanceM} m (no room labelled "${room}", so every room)`
       : `no rows at ${GATE.distanceM} m`;
   const candidates = pool1m.filter((r) => r.expected >= MIN_FRAMES_TO_QUALIFY && r.success >= GATE.minSuccess && r.effectiveBps !== null);
-  const best = candidates.reduce<PooledRow | null>((b, r) => (!b || (r.effectiveBps ?? 0) > (b.effectiveBps ?? 0) ? r : b), null);
+  const others = (r: PooledRow) => rows.filter((o) => o !== r && paramsKey(o) === paramsKey(r));
+  const worstElsewhere = (r: PooledRow) => others(r).reduce((m, o) => Math.min(m, o.success), 1);
+  const meanElsewhere = (r: PooledRow) => {
+    const o = others(r);
+    return o.length ? o.reduce((t, x) => t + x.success, 0) / o.length : 1;
+  };
+  // Fastest first. Equal speeds (same protocol and size, e.g. DSS on and off) go to the setting
+  // that held up better everywhere else (worst case, then average), then to the higher success here.
+  const ranked = [...candidates].sort(
+    (a, b) =>
+      (b.effectiveBps ?? 0) - (a.effectiveBps ?? 0) > 1e-9 || (a.effectiveBps ?? 0) - (b.effectiveBps ?? 0) > 1e-9
+        ? (b.effectiveBps ?? 0) - (a.effectiveBps ?? 0)
+        : worstElsewhere(b) - worstElsewhere(a) || meanElsewhere(b) - meanElsewhere(a) || b.success - a.success,
+  );
+  const best = ranked[0] ?? null;
   const closest = best
     ? null
     : pool1m.reduce<PooledRow | null>((b, r) => (!b || r.success > b.success || (r.success === b.success && (r.effectiveBps ?? 0) > (b.effectiveBps ?? 0)) ? r : b), null);
   const pass = !!best && (best.effectiveBps ?? 0) >= GATE.minBytesPerSec;
   const elsewhere = best ? rows.filter((r) => r !== best && paramsKey(r) === paramsKey(best)) : [];
+  const fast = candidates.filter((r) => (r.effectiveBps ?? 0) >= GATE.minBytesPerSec);
+  const sturdiest = [...fast].sort((a, b) => worstElsewhere(b) - worstElsewhere(a) || (b.effectiveBps ?? 0) - (a.effectiveBps ?? 0))[0] ?? null;
+  const fallback = pass && sturdiest && best && sturdiest !== best && worstElsewhere(sturdiest) > worstElsewhere(best) ? sturdiest : null;
   return {
     pass,
     basis,
@@ -351,6 +376,8 @@ export function decide(rows: readonly PooledRow[], room = "quiet"): Verdict {
     best,
     closest,
     elsewhere,
+    fallback,
+    worstElsewhere,
     env:
       pass && best
         ? { CICADA_PROTOCOL: best.protocol, CICADA_DSS: best.dss ? "on" : "off", CICADA_VOLUME: best.volume, CICADA_FRAME_MAX: best.frameBytes }
@@ -418,6 +445,14 @@ export function renderReport({ files, pooled, verdict, room, date, dirLabel }: R
     for (const r of verdict.elsewhere) out.push(`- Same setting at ${r.distance}, ${r.room}: ${pct(r.success)} (${r.exact} / ${r.expected}).`);
     if (verdict.elsewhere.length) out.push("");
     out.push("Settings for `.env`:", "", "```", ...Object.entries(verdict.env).map(([k, v]) => `${k}=${v}`), "```");
+    const fb = verdict.fallback;
+    if (fb) {
+      out.push(
+        "",
+        `**Fallback for harder rooms:** ${setting(fb)}, ${bps(fb.effectiveBps)} B/s here and at least ${pct(verdict.worstElsewhere(fb))} in every other condition tried ` +
+          `(the chosen setting's worst is ${pct(verdict.worstElsewhere(best))}). Switching is a change to \`CICADA_PROTOCOL\`, \`CICADA_DSS\` and \`CICADA_FRAME_MAX\`.`,
+      );
+    }
   } else if (best) {
     out.push(
       `**Gate A: failed on speed.** The best setting at ${GATE.minSuccess * 100}% or better, ${setting(best)}, delivers ${bps(best.effectiveBps)} B/s, under ${GATE.minBytesPerSec} B/s. ` +
@@ -429,7 +464,36 @@ export function renderReport({ files, pooled, verdict, room, date, dirLabel }: R
     out.push("", "Retry on Dec 13 with DSS, smaller frames, ultrasound or the phone closer (SPEC §21). Still failing by the end of Dec 13: switch to Tell.");
   }
   if (room !== "quiet") out.push("", `Room filter: "${room}".`);
+  out.push(...worstCaseTable(pooled.rows, verdict));
   return out.join("\n");
+}
+
+/**
+ * Every setting that qualified at the gate, with its success in each condition tried, fastest
+ * first: the chosen setting's robustness at a glance. Empty when only one condition was run.
+ */
+function worstCaseTable(rows: readonly PooledRow[], verdict: Verdict): string[] {
+  const conditions = [...new Map(rows.map((r) => [`${r.distance}|${r.room}`, r])).values()].map((r) => ({ distance: r.distance, room: r.room }));
+  if (conditions.length < 2 || verdict.candidates.length === 0) return [];
+  const ranked = [...verdict.candidates].sort((a, b) => (b.effectiveBps ?? 0) - (a.effectiveBps ?? 0) || verdict.worstElsewhere(b) - verdict.worstElsewhere(a));
+  const out = [
+    "",
+    "#### Qualifying settings in every condition",
+    "",
+    `Success of each setting that qualified, in every condition it was tried, fastest first. — means not tried.`,
+    "",
+    `| setting | B/s | ${conditions.map((c) => `${c.distance} ${c.room}`).join(" | ")} | worst |`,
+    `|---|---|${conditions.map(() => "---").join("|")}|---|`,
+  ];
+  for (const r of ranked) {
+    const cells = conditions.map((c) => {
+      const o = rows.find((x) => x.distance === c.distance && x.room === c.room && paramsKey(x) === paramsKey(r));
+      return o ? pct(o.success).replace(".0%", "%") : "—";
+    });
+    const mark = r === verdict.best ? " (chosen)" : r === verdict.fallback ? " (fallback)" : "";
+    out.push(`| ${r.protocol}, ${r.frameBytes} B, DSS ${r.dss ? "on" : "off"}${mark} | ${bps(r.effectiveBps)} | ${cells.join(" | ")} | ${pct(Math.min(r.success, verdict.worstElsewhere(r))).replace(".0%", "%")} |`);
+  }
+  return out;
 }
 
 /** Replaces the text between a section's markers. Throws if they are missing, repeated or out of order. */

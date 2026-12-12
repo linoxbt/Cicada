@@ -1,0 +1,10 @@
+device,distance,room,runId,settingId,protocol,dss,kind,frameBytes,volume,gapMs,expected,crcPass,exact,successPct,airtimeMs,effectiveBps,observedMsPerFrame
+simulated: weak laptop speaker and phone mic,1m,weak devices,108,0,AUDIBLE_NORMAL,false,random,20,25,150,20,20,20,100,2794.667,6.792,
+simulated: weak laptop speaker and phone mic,1m,weak devices,108,1,AUDIBLE_NORMAL,false,random,60,25,150,20,20,20,100,6250.667,9.374,
+simulated: weak laptop speaker and phone mic,1m,weak devices,108,2,AUDIBLE_NORMAL,false,random,120,25,150,20,20,20,100,11626.667,10.190,
+simulated: weak laptop speaker and phone mic,1m,weak devices,108,3,AUDIBLE_FAST,false,random,20,25,150,20,20,20,100,2090.667,8.926,
+simulated: weak laptop speaker and phone mic,1m,weak devices,108,4,AUDIBLE_FAST,false,random,60,25,150,20,20,20,100,4394.667,13.202,
+simulated: weak laptop speaker and phone mic,1m,weak devices,108,5,AUDIBLE_FAST,false,random,120,25,150,20,20,20,100,7978.667,14.763,
+simulated: weak laptop speaker and phone mic,1m,weak devices,108,6,AUDIBLE_FASTEST,false,random,20,25,150,20,13,13,65,1386.667,8.460,
+simulated: weak laptop speaker and phone mic,1m,weak devices,108,7,AUDIBLE_FASTEST,false,random,60,25,150,20,11,11,55.000,2538.667,12.274,
+simulated: weak laptop speaker and phone mic,1m,weak devices,108,8,AUDIBLE_FASTEST,false,random,120,25,150,20,7,7,35,4330.667,9.374,

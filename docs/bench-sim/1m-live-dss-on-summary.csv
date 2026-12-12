@@ -1,0 +1,12 @@
+device,distance,room,runId,settingId,protocol,dss,kind,frameBytes,volume,gapMs,expected,crcPass,exact,successPct,airtimeMs,effectiveBps,observedMsPerFrame
+simulated: typical laptop and phone,1m,live room,115,0,AUDIBLE_NORMAL,true,random,20,25,150,20,18,18,90,2794.667,6.113,
+simulated: typical laptop and phone,1m,live room,115,1,AUDIBLE_NORMAL,true,random,60,25,150,20,20,20,100,6250.667,9.374,
+simulated: typical laptop and phone,1m,live room,115,2,AUDIBLE_NORMAL,true,random,120,25,150,20,20,20,100,11626.667,10.190,
+simulated: typical laptop and phone,1m,live room,115,3,AUDIBLE_FAST,true,random,20,25,150,20,10,10,50,2090.667,4.463,
+simulated: typical laptop and phone,1m,live room,115,9,ULTRASOUND_NORMAL,true,random,20,25,150,20,20,20,100,2794.667,6.792,
+simulated: typical laptop and phone,1m,live room,115,10,ULTRASOUND_NORMAL,true,random,60,25,150,20,20,20,100,6250.667,9.374,
+simulated: typical laptop and phone,1m,live room,115,11,ULTRASOUND_NORMAL,true,random,120,25,150,20,20,20,100,11626.667,10.190,
+simulated: typical laptop and phone,1m,live room,115,12,ULTRASOUND_FAST,true,random,20,25,150,20,18,18,90,2090.667,8.033,
+simulated: typical laptop and phone,1m,live room,115,13,ULTRASOUND_FAST,true,random,60,25,150,20,17,17,85,4394.667,11.222,
+simulated: typical laptop and phone,1m,live room,115,14,ULTRASOUND_FAST,true,random,120,25,150,20,5,5,25,7978.667,3.691,
+simulated: typical laptop and phone,1m,live room,115,15,ULTRASOUND_FASTEST,true,random,20,25,150,20,2,2,10,1386.667,1.302,

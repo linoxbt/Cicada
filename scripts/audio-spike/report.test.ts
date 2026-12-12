@@ -9,7 +9,7 @@ import {
 } from "./report";
 
 // Exact airtimes at 48 kHz (BENCHMARKS.md §1).
-const AIRTIME: Record<string, number> = { "AUDIBLE_FAST:20": 2091, "AUDIBLE_FAST:60": 4395, "AUDIBLE_FASTEST:60": 2539, "AUDIBLE_NORMAL:20": 2795 };
+const AIRTIME: Record<string, number> = { "AUDIBLE_FAST:20": 2091, "AUDIBLE_FAST:60": 4395, "AUDIBLE_FASTEST:60": 2539, "AUDIBLE_NORMAL:20": 2795, "AUDIBLE_NORMAL:60": 6251 };
 
 interface Spec {
   runId: number;
@@ -167,6 +167,67 @@ describe("Gate A decision", () => {
     const { v } = decideFrom(sweep({ device: "pixel", distance: "1m", room: "lab" }, 1, [20, 20, 20, 20]));
     expect(v.basis).toMatch(/every room/);
     expect(v.pass).toBe(true);
+  });
+
+  it("breaks a speed tie in favour of the setting that held up elsewhere", () => {
+    // FAST 60 B with DSS off and on: same speed at 1 m quiet; DSS on survives the talk run better.
+    const quiet = run(quiet1m, [
+      { runId: 1, settingId: 0, protocol: "AUDIBLE_FAST", frameBytes: 60, heard: 20 },
+      { runId: 1, settingId: 1, protocol: "AUDIBLE_FAST", frameBytes: 60, heard: 20, dss: true },
+    ]);
+    const talk = run({ device: "pixel", distance: "1m", room: "talk" }, [
+      { runId: 2, settingId: 0, protocol: "AUDIBLE_FAST", frameBytes: 60, heard: 12 },
+      { runId: 2, settingId: 1, protocol: "AUDIBLE_FAST", frameBytes: 60, heard: 20, dss: true },
+    ]);
+    const { v } = decideFrom(quiet, talk);
+    expect(v.best).toMatchObject({ protocol: "AUDIBLE_FAST", dss: true });
+    expect(v.env?.CICADA_DSS).toBe("on");
+  });
+
+  it("when both tied settings fail somewhere, prefers the one that failed less on average", () => {
+    const quiet = run(quiet1m, [
+      { runId: 1, settingId: 0, protocol: "AUDIBLE_FAST", frameBytes: 60, heard: 20 },
+      { runId: 1, settingId: 1, protocol: "AUDIBLE_FAST", frameBytes: 60, heard: 20, dss: true },
+    ]);
+    const live = run({ device: "pixel", distance: "1m", room: "live room" }, [
+      { runId: 2, settingId: 0, protocol: "AUDIBLE_FAST", frameBytes: 60, heard: 0 },
+      { runId: 2, settingId: 1, protocol: "AUDIBLE_FAST", frameBytes: 60, heard: 0, dss: true },
+    ]);
+    const talk = run({ device: "pixel", distance: "1m", room: "talk" }, [
+      { runId: 3, settingId: 0, protocol: "AUDIBLE_FAST", frameBytes: 60, heard: 19 },
+      { runId: 3, settingId: 1, protocol: "AUDIBLE_FAST", frameBytes: 60, heard: 20, dss: true },
+    ]);
+    expect(decideFrom(quiet, live, talk).v.best).toMatchObject({ dss: true });
+  });
+
+  it("names a slower but sturdier fallback when the chosen setting breaks elsewhere", () => {
+    const quiet = run(quiet1m, [
+      { runId: 1, settingId: 0, protocol: "AUDIBLE_FAST", frameBytes: 60, heard: 20 },
+      { runId: 1, settingId: 1, protocol: "AUDIBLE_NORMAL", frameBytes: 60, heard: 20 },
+      { runId: 1, settingId: 2, protocol: "AUDIBLE_NORMAL", frameBytes: 20, heard: 20 }, // sturdy but under 8 B/s
+    ]);
+    const live = run({ device: "pixel", distance: "1m", room: "live room" }, [
+      { runId: 2, settingId: 0, protocol: "AUDIBLE_FAST", frameBytes: 60, heard: 0 },
+      { runId: 2, settingId: 1, protocol: "AUDIBLE_NORMAL", frameBytes: 60, heard: 19 },
+      { runId: 2, settingId: 2, protocol: "AUDIBLE_NORMAL", frameBytes: 20, heard: 20 },
+    ]);
+    const { p, v } = decideFrom(quiet, live);
+    expect(v.best).toMatchObject({ protocol: "AUDIBLE_FAST", frameBytes: 60 });
+    expect(v.fallback).toMatchObject({ protocol: "AUDIBLE_NORMAL", frameBytes: 60 });
+    expect(v.worstElsewhere(v.fallback!)).toBe(0.95);
+    const md = renderReport({ files: [], pooled: p, verdict: v, room: "quiet", date: "2026-12-12", dirLabel: "docs/bench/" });
+    expect(md).toContain("**Fallback for harder rooms:** AUDIBLE_NORMAL, 60 B, DSS off, volume 25, 9.4 B/s here and at least 95.0% in every other condition tried (the chosen setting's worst is 0.0%).");
+    expect(md).toContain("| setting | B/s | 1m live room | 1m quiet | worst |");
+    expect(md).toContain("| AUDIBLE_FAST, 60 B, DSS off (chosen) | 13.2 | 0% | 100% | 0% |");
+    expect(md).toContain("| AUDIBLE_NORMAL, 60 B, DSS off (fallback) | 9.4 | 95% | 100% | 95% |");
+  });
+
+  it("offers no fallback, and no table, from a single condition", () => {
+    const { p, v } = decideFrom(sweep(quiet1m, 1, [20, 20, 20, 20]));
+    expect(v.fallback).toBeNull();
+    const md = renderReport({ files: [], pooled: p, verdict: v, room: "quiet", date: "2026-12-12", dirLabel: "docs/bench/" });
+    expect(md).not.toContain("Fallback for harder rooms");
+    expect(md).not.toContain("Qualifying settings in every condition");
   });
 
   it(`ignores a setting tried with fewer than ${MIN_FRAMES_TO_QUALIFY} frames`, () => {

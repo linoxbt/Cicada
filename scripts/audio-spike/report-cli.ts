@@ -1,4 +1,4 @@
-// pnpm spike:report [dir=docs/bench] [--room quiet] [--dry-run]
+// pnpm spike:report [dir=docs/bench] [--room quiet] [--section name] [--dry-run]
 // Reads every CSV in the folder, prints the Gate A report, and writes it into
 // docs/BENCHMARKS.md §3 between the spike:report markers (unless --dry-run).
 
@@ -19,6 +19,8 @@ const flag = (name: string) => {
 const dryRun = args.includes("--dry-run");
 if (dryRun) args.splice(args.indexOf("--dry-run"), 1);
 const room = flag("--room") ?? "quiet";
+/** Which marker pair in BENCHMARKS.md to write; `sim` holds the simulated runs (§3b). */
+const section = flag("--section");
 const root = resolve(import.meta.dirname, "../..");
 const dir = resolve(root, args[0] ?? "docs/bench");
 const docPath = join(root, "docs/BENCHMARKS.md");
@@ -41,7 +43,7 @@ const dirLabel = rel && !rel.startsWith("..") ? `${rel}/` : `${dir}/`;
 const report = renderReport({ files, pooled, verdict, room, dirLabel, date: new Date().toISOString().slice(0, 10) });
 console.log(`\n${report}\n`);
 if (!dryRun) {
-  writeFileSync(docPath, spliceReport(readFileSync(docPath, "utf8"), report));
+  writeFileSync(docPath, spliceReport(readFileSync(docPath, "utf8"), report, section));
   console.log(`Written to ${docPath}`);
 }
 process.exit(verdict.pass ? 0 : 2);

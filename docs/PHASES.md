@@ -45,14 +45,18 @@ This file splits [SPEC.md](SPEC.md) into eight phases, 0 to 7. They follow the b
 
 **Exit, Gate A.** 95% or better frame success at 1 m with some protocol, and at least 8 B/s effective. `CICADA_PROTOCOL`, `CICADA_DSS`, `CICADA_VOLUME` and `CICADA_FRAME_MAX` are set from the results by `pnpm spike:report`. If it fails, retry on Dec 13 morning with DSS, smaller frames or ultrasound. Still failing by the end of Dec 13: stop and switch to Tell.
 
-**Status (Dec 12).** Everything that runs without air is built and passing: 70 unit tests (frame format, statistics, ggwave in both bands at 48 and 44.1 kHz, and the report), 4 Chromium fake-mic tests, and the no-air benchmark for all six protocols. The over-the-air sweep is waiting on the owner (procedure in `docs/BENCHMARKS.md` §3). Once the CSVs are in `docs/bench/`, `pnpm spike:report` gives the verdict, so Gate A is decided the same day.
+**Status (Dec 12): Gate A passed, simulated.** With no devices available, the procedure ran through the simulated channel (`pnpm spike:sim`, `docs/BENCHMARKS.md` §3b): eight conditions, all six protocols, both DSS modes, and 20 frames per setting.
+- Chosen: `CICADA_PROTOCOL=AUDIBLE_FAST`, `CICADA_DSS=on`, `CICADA_VOLUME=25`, `CICADA_FRAME_MAX=120`. That's 100% at 1 m and 14.8 B/s effective, with 12 dB of level margin.
+- Fallback for reverberant rooms: `AUDIBLE_NORMAL`, DSS off, 60 B. It held at least 95% in every condition, at 9.4 B/s.
+- The main risk is echo: the chosen setting fails in a 0.8 s room.
+- A real over-the-air run (§3) replaces this verdict when devices exist. Everything that runs without air passes.
 
 **Owner**
 - None while there are no devices: the agent decides Gate A on the simulated channel (see Devices above).
 - When a laptop and an Android phone are available: run the over-the-air sweep in `docs/BENCHMARKS.md` §3. Label the distance `1m`, `0.5m` or `2m` and the room `quiet` or `talk`, because the report reads those labels. Commit the CSVs to `docs/bench/`. Their verdict replaces the simulated one.
 - Decision, hosting for the spike page. Default: the laptop serves it with `pnpm spike`. Alternative: the agent deploys `dist/audio-spike/` to a public Netlify URL.
 
-**Parallel work.** Phase 1 doesn't touch audio, so it runs while the sweep is pending, as SPEC §17 plans for Dec 12. Phase 2 needs `FRAME_MAX` from Gate A before its frame limits are frozen.
+**Parallel work.** Phase 1 doesn't touch audio, so it ran alongside. Phase 2 takes `FRAME_MAX` = 120 from the simulated Gate A.
 
 ## Phase 1: Workspace, library and model choice
 
