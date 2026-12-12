@@ -8,6 +8,7 @@
 // back over the simulated air); "broadcast" talks to the receiver app in another tab. With
 // audio and broadcast, the mirror shows what was sent.
 
+import { measureMessage } from "@cicada/bench";
 import { TOOL_NAMES } from "@cicada/library/tools";
 import {
   type PhoneActionEvent,
@@ -20,7 +21,7 @@ import {
   phoneToolProvider,
   travels,
 } from "@cicada/link";
-import { type Frame, FrameType, encodeA, frameTypeName, hash4FromHex } from "@cicada/protocol";
+import { type Frame, FrameType, frameTypeName, hash4FromHex } from "@cicada/protocol";
 import { BroadcastChannelTransport, Impairer, type Impairment, type Transport, createLoopbackPair, realClock } from "@cicada/transport";
 import type { AudioTransport } from "@cicada/transport-audio";
 import type { AudioConfig } from "@cicada/transport-audio/config";
@@ -75,6 +76,9 @@ export interface MessageStats {
   statements: number;
   rawBytes: number;
   codecBytes: number;
+  /** The whole screen after this message as Thesys C1 JSON, raw and deflated (SPEC §10). */
+  jsonRaw: number;
+  jsonDeflated: number;
   airBytes: number;
   startedAt: number | null;
   doneAt: number | null;
@@ -445,6 +449,7 @@ export class SenderConsole {
     const base = this.sentProgram.base;
     let pipeline: TurnPipeline | null = null;
     const rec = { patch: false, byName: new Map<string, string>() };
+    const sentTexts: string[] = [];
     try {
       const res = await fetch(`${this.api}/api/turn`, {
         method: "POST",
@@ -460,7 +465,7 @@ export class SenderConsole {
             pipeline = new TurnPipeline(base, patch, {
               open: () => {
                 const m = sender.open({ patch });
-                const stats: MessageStats = { msgId: m.msgId, mode: patch ? "patch" : "full", statements: 0, rawBytes: 0, codecBytes: 0, airBytes: 0, startedAt: null, doneAt: null };
+                const stats: MessageStats = { msgId: m.msgId, mode: patch ? "patch" : "full", statements: 0, rawBytes: 0, codecBytes: 0, jsonRaw: 0, jsonDeflated: 0, airBytes: 0, startedAt: null, doneAt: null };
                 this.sentTexts.set(m.msgId, rec);
                 this.set({ message: stats, chips: [] });
                 return m;
@@ -469,10 +474,11 @@ export class SenderConsole {
               events: {
                 queued: (s, fixed) => {
                   rec.byName.set(s.name, s.text);
+                  sentTexts.push(s.text);
                   const m = this.snap.message!;
-                  this.set({
-                    message: { ...m, statements: m.statements + 1, rawBytes: m.rawBytes + new TextEncoder().encode(s.text).length, codecBytes: m.codecBytes + encodeA(s.text).bytes.length },
-                  });
+                  // The HUD's byte numbers come from @cicada/bench, the code `pnpm bench` runs (M10).
+                  const b = measureMessage(base, sentTexts, rec.patch);
+                  this.set({ message: { ...m, statements: b.statements, rawBytes: b.openuiRaw, codecBytes: b.codecA, jsonRaw: b.jsonRaw, jsonDeflated: b.jsonDeflated } });
                   const key = `${m.msgId}:${s.name}`;
                   const existing = this.snap.chips.find((c) => c.key === key);
                   if (existing) this.chip(key, { state: "queued", note: fixed ? "fixed" : "" });

@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
+    "@cicada/bench": "workspace:*",
     "@cicada/library": "workspace:*",
     "@cicada/link": "workspace:*",
     "@cicada/protocol": "workspace:*",

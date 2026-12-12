@@ -163,8 +163,8 @@ function Hud({ s }: { s: Snapshot }) {
   const m = s.message;
   const elapsed = m?.startedAt != null ? ((m.doneAt ?? s.now) - m.startedAt) / 1000 : null;
   const rate = m && elapsed && elapsed > 0 ? m.codecBytes / elapsed : null;
-  const row = (label: string, value: string) => (
-    <div className="hud-row">
+  const row = (label: string, value: string, id?: string) => (
+    <div className="hud-row" data-testid={id ? `hud-${id}` : undefined}>
       <span>{label}</span>
       <span className="mono">{value}</span>
     </div>
@@ -173,8 +173,10 @@ function Hud({ s }: { s: Snapshot }) {
     <div className="hud" data-testid="hud">
       {row("This message on air", m ? `${fmt(m.airBytes)} B${elapsed !== null ? ` · ${elapsed.toFixed(1)} s` : ""}` : "–")}
       {row("Statements", m ? `${m.statements} (${m.mode})` : "–")}
-      {row("OpenUI raw", m ? `${fmt(m.rawBytes)} B` : "–")}
-      {row("OpenUI codec A", m ? `${fmt(m.codecBytes)} B` : "–")}
+      {row("OpenUI raw", m ? `${fmt(m.rawBytes)} B` : "–", "raw")}
+      {row("OpenUI codec A", m ? `${fmt(m.codecBytes)} B` : "–", "codec")}
+      {row(m?.mode === "patch" ? "JSON raw (whole screen)" : "JSON raw", m ? `${fmt(m.jsonRaw)} B` : "–", "json")}
+      {row(m?.mode === "patch" ? "JSON deflated (whole screen)" : "JSON deflated", m ? `${fmt(m.jsonDeflated)} B` : "–", "json-deflated")}
       {row("Effective rate", rate !== null ? `${rate.toFixed(1)} B/s` : "–")}
       {row("Phone sent", `${fmt(s.phoneBytes)} B total`)}
     </div>

@@ -1,0 +1,22 @@
+{
+  "name": "@cicada/bench",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Byte benchmark (SPEC §10 JSON baseline, §15 HUD): the same screen as OpenUI Lang (raw and codec A) and as Thesys C1 JSON (raw and deflated with its own dictionary)",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@cicada/library": "workspace:*",
+    "@cicada/protocol": "workspace:*",
+    "@openuidev/lang-core": "1.3.0",
+    "pako": "3.0.3"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12"
+  }
+}

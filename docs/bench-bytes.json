@@ -1,0 +1,80 @@
+{
+ "date": "2026-12-12",
+ "corpus": "spec",
+ "dict": "e05b47069141751a51cc372ee680504bef8df9e1b8e594b6135965211f8cc5bb",
+ "c1Dict": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+ "rows": [
+  {
+   "id": "first-screen",
+   "set": "demo",
+   "mode": "full",
+   "statements": 14,
+   "openuiRaw": 873,
+   "codecA": 516,
+   "jsonRaw": 3190,
+   "jsonDeflated": 735,
+   "vsJsonDeflated": 0.7020408163265306,
+   "jsonDeflatedNoDict": 735
+  },
+  {
+   "id": "clinics-patch",
+   "set": "demo",
+   "mode": "patch",
+   "statements": 3,
+   "openuiRaw": 140,
+   "codecA": 77,
+   "jsonRaw": 3588,
+   "jsonDeflated": 808,
+   "vsJsonDeflated": 0.0952970297029703,
+   "jsonDeflatedNoDict": 808
+  },
+  {
+   "id": "children-patch",
+   "set": "demo",
+   "mode": "patch",
+   "statements": 3,
+   "openuiRaw": 118,
+   "codecA": 53,
+   "jsonRaw": 3787,
+   "jsonDeflated": 834,
+   "vsJsonDeflated": 0.06354916067146282,
+   "jsonDeflatedNoDict": 834
+  },
+  {
+   "id": "spec-first-screen",
+   "set": "training",
+   "mode": "full",
+   "statements": 14,
+   "openuiRaw": 873,
+   "codecA": 516,
+   "jsonRaw": 3190,
+   "jsonDeflated": 735,
+   "vsJsonDeflated": 0.7020408163265306,
+   "jsonDeflatedNoDict": 735
+  },
+  {
+   "id": "spec-clinics-patch",
+   "set": "training",
+   "mode": "patch",
+   "statements": 3,
+   "openuiRaw": 140,
+   "codecA": 77,
+   "jsonRaw": 3588,
+   "jsonDeflated": 808,
+   "vsJsonDeflated": 0.0952970297029703,
+   "jsonDeflatedNoDict": 808
+  },
+  {
+   "id": "spec-children-patch",
+   "set": "training",
+   "mode": "patch",
+   "statements": 3,
+   "openuiRaw": 118,
+   "codecA": 53,
+   "jsonRaw": 3389,
+   "jsonDeflated": 763,
+   "vsJsonDeflated": 0.06946264744429882,
+   "jsonDeflatedNoDict": 763
+  }
+ ]
+}

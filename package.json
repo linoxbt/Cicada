@@ -20,10 +20,12 @@
     "spike:sim": "tsx scripts/audio-sim/run.ts",
     "gate:c": "tsx scripts/audio-sim/gate-c-run.ts",
     "gen": "pnpm -C packages/library gen",
+    "bench": "tsx scripts/bench.ts",
     "bench:models": "tsx --env-file-if-exists=.env scripts/bench-models.ts",
     "corpus:gen": "tsx --env-file-if-exists=.env scripts/gen-corpus.ts",
     "corpus:json": "tsx scripts/gen-json-corpus.ts",
     "dict:build": "tsx scripts/build-dict.ts",
+    "dict:freeze": "tsx scripts/build-dict.ts --freeze",
     "bench:link": "tsx scripts/bench-link.ts",
     "server": "pnpm --filter @cicada/server dev",
     "server:replay": "pnpm --filter @cicada/server replay",
@@ -34,6 +36,7 @@
     "ggwave": "0.4.0"
   },
   "devDependencies": {
+    "@cicada/bench": "workspace:*",
     "@cicada/library": "workspace:*",
     "@cicada/link": "workspace:*",
     "@cicada/protocol": "workspace:*",
