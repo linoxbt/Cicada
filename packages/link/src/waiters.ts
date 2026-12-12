@@ -15,6 +15,9 @@ export class Signal {
   }
 }
 
+/** Waits shorter than this count as done (see `quiet`). */
+export const QUIET_EPSILON_MS = 1e-3;
+
 /**
  * Tracks channel activity reported by Transport.onBusyChange, and waits for the channel to be
  * quiet: not busy, and quiet for at least `quietMs`.
@@ -53,7 +56,10 @@ export class ChannelWatch {
         continue;
       }
       const left = quietMs - this.quietFor();
-      if (left <= 0) return sawBusy;
+      // Not `left <= 0`: when the timer below fires, now − quietSince can fall short of quietMs
+      // by a rounding error. A wait shorter than the clock's resolution at that time (about
+      // 1e-11 ms at 65 s) puts the timer at the same instant, so the loop would never end.
+      if (left < QUIET_EPSILON_MS) return sawBusy;
       await Promise.race([sleep(this.clock, left), this.changed()]);
     }
     return sawBusy;
