@@ -1,0 +1,3 @@
+root=Stack([hdr,frm,ok,cl])
+cq=Query("list_clinics",{need:$nd},{rows:[]})
+cl=Table([Col("Clinic",cq.rows.name),Col("km",cq.rows.km,"number")])

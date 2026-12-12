@@ -1,0 +1,3 @@
+$ch="0"
+fCh=FormControl("Children under 5",Input("ch","0","number",null,$ch))
+frm=Form("reg",btns,[fNm,fPh,fSz,fCh,fNd])

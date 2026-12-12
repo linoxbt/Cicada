@@ -9,7 +9,8 @@
     "./tools": "./src/tools.ts",
     "./prompt-options": "./src/promptOptions.ts",
     "./spec": "./generated/system-prompt.spec.json",
-    "./system-prompt.txt": "./generated/system-prompt.txt"
+    "./system-prompt.txt": "./generated/system-prompt.txt",
+    "./examples": "./src/examples.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",

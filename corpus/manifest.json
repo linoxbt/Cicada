@@ -1,0 +1,27 @@
+{
+  "source": "spec",
+  "generatedAt": "2026-12-12T15:18:25.339Z",
+  "note": "Stand-in: the spec's hand-written reference programs, not model output. Replace with `pnpm corpus:gen --model <id>` before the Dec 16 dictionary freeze. No programs are held out, so the M5 held-out check cannot run on this corpus.",
+  "programs": [
+    {
+      "id": "spec-first-screen",
+      "prompt": "I'm a flood relief volunteer in Ward 4. Register a household.",
+      "heldOut": false,
+      "clean": true
+    },
+    {
+      "id": "spec-clinics-patch",
+      "prompt": "Show the nearest clinics.",
+      "base": "spec-first-screen",
+      "heldOut": false,
+      "clean": true
+    },
+    {
+      "id": "spec-children-patch",
+      "prompt": "Add a field for children under five.",
+      "base": "spec-first-screen",
+      "heldOut": false,
+      "clean": true
+    }
+  ]
+}

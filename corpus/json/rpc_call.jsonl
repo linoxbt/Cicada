@@ -1,0 +1,20 @@
+{"n":"register_household","a":{"name":"Amina Bello","phone":"09012348765","size":"5","need":"water"}}
+{"n":"list_clinics","a":{"need":"water"}}
+{"n":"register_household","a":{"name":"Amina Bello","phone":"09012348765","size":"5","need":"water"}}
+{"n":"register_household","a":{"name":"Amina Bello","phone":"09012348765","size":"5","need":"water"}}
+{"n":"register_household","a":{"name":"Joseph Danjuma","phone":"08031234567","size":"5","need":"food"}}
+{"n":"list_clinics","a":{"need":"food"}}
+{"n":"register_household","a":{"name":"Joseph Danjuma","phone":"08031234567","size":"5","need":"food"}}
+{"n":"register_household","a":{"name":"Joseph Danjuma","phone":"08031234567","size":"5","need":"food"}}
+{"n":"register_household","a":{"name":"Chidi Okafor","phone":"08129876543","size":"5","need":"med"}}
+{"n":"list_clinics","a":{"need":"med"}}
+{"n":"register_household","a":{"name":"Chidi Okafor","phone":"08129876543","size":"5","need":"med"}}
+{"n":"register_household","a":{"name":"Chidi Okafor","phone":"08129876543","size":"5","need":"med"}}
+{"n":"register_household","a":{"name":"Fatima Yusuf","phone":"08129876543","size":"3","need":"water"}}
+{"n":"list_clinics","a":{"need":"water"}}
+{"n":"register_household","a":{"name":"Fatima Yusuf","phone":"08129876543","size":"3","need":"water"}}
+{"n":"register_household","a":{"name":"Fatima Yusuf","phone":"08129876543","size":"3","need":"water"}}
+{"n":"register_household","a":{"name":"Grace Mensah","phone":"08129876543","size":"3","need":"food"}}
+{"n":"list_clinics","a":{"need":"food"}}
+{"n":"register_household","a":{"name":"Grace Mensah","phone":"08129876543","size":"3","need":"food"}}
+{"n":"register_household","a":{"name":"Grace Mensah","phone":"08129876543","size":"3","need":"food"}}
