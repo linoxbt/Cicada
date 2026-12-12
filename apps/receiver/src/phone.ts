@@ -1,6 +1,7 @@
 // The phone's state (SPEC §12, §13, §15): the link, the program it renders, the status bar and
 // the details sheet. A small external store for useSyncExternalStore; React only draws it.
 
+import { measureMessage, type ScreenBytes } from "@cicada/bench";
 import { library } from "@cicada/library";
 import { libraryHash } from "@cicada/library/hash";
 import { TOOL_NAMES } from "@cicada/library/tools";
@@ -13,12 +14,13 @@ import {
   phoneToolProvider,
   travels,
 } from "@cicada/link";
-import { DICT_ID, DICT_SHA256, type Frame, frameTypeName, hash4FromHex } from "@cicada/protocol";
+import { DICT_ID, DICT_SHA256, type Frame, FrameType, frameTypeName, hash4FromHex } from "@cicada/protocol";
 import { BroadcastChannelTransport, type Impairment, NO_IMPAIRMENT, type Transport } from "@cicada/transport";
 import type { AudioTransport } from "@cicada/transport-audio";
 import { ScreenWakeLock, type WebAudioIO, createWebAudioTransport } from "@cicada/transport-audio/web";
 import { type AudioConfig, audioConfigFromQuery } from "@cicada/transport-audio/config";
 import { protocolLabel } from "@cicada/transport-audio/protocols";
+import { browserStorage, clear, load, type Saved, save } from "./persist";
 import { FLASH_MS, resumeFlashes, type Status, type StatusInput, statusOf } from "./status";
 
 /** Sound (the product), or two tabs of one browser (development and the Gate B test). */
@@ -85,6 +87,8 @@ export interface Snapshot {
   status: Status;
   /** Bytes heard for the message on screen. */
   bytesIn: number;
+  /** The byte HUD for the message on screen (SPEC §15): the same numbers as the console's. */
+  bytes: ScreenBytes | null;
   bytesOut: number;
   program: string;
   streaming: boolean;
@@ -103,9 +107,20 @@ export class Phone {
   private readonly listeners = new Set<() => void>();
   private link: ReceiverLink | null = null;
   private transport: Transport | null = null;
-  private readonly program = new ReceiverProgram();
+  private readonly program: ReceiverProgram;
+  /** Where the phone saves its screen, form and session (SPEC §12); null: not saved. */
+  private readonly storage: ReturnType<typeof browserStorage>;
+  /** What the last visit saved, until open() has checked it belongs to this build. */
+  private restored: Saved | null;
+  private formState: Record<string, unknown> = {};
+  /** This build's library hash, once open() has computed it. */
+  private libSha = "";
   private status: Omit<StatusInput, "now"> = { receiving: null, waitingFor: null, sending: null, completed: null, newSessionAt: null };
   private sendStartedAt = 0;
+  /** The message on screen: its statements by seq and the base it lands on, for the byte HUD. */
+  private readonly msgTexts = new Map<number, string>();
+  private msgBase = "";
+  private msgPatch = false;
   private asked = new Set<number>();
   private msgId: number | null = null;
   private ids = 0;
@@ -114,7 +129,14 @@ export class Phone {
   private starting = false;
   private audio: { transport: AudioTransport; io: WebAudioIO; wake: ScreenWakeLock } | null = null;
 
-  constructor(readonly options: PhoneOptions) {
+  constructor(
+    readonly options: PhoneOptions,
+    storage: ReturnType<typeof browserStorage> = browserStorage(),
+  ) {
+    this.storage = storage;
+    this.restored = load(storage);
+    this.program = new ReceiverProgram(this.restored?.program ?? "");
+    this.formState = this.restored?.formState ?? {};
     this.snap = {
       ready: false,
       transport: options.transport,
@@ -128,15 +150,34 @@ export class Phone {
       level: false,
       status: statusOf({ ...this.status, now: Date.now() }),
       bytesIn: 0,
+      bytes: null,
       bytesOut: 0,
-      program: "",
+      program: this.restored?.program ?? "",
       streaming: false,
       chips: [],
       frames: [],
-      session: null,
+      session: this.restored?.session ?? null,
       versions: { library: "", dictionary: `#${DICT_ID} ${DICT_SHA256.slice(0, 8)}` },
       error: null,
     };
+  }
+
+  /** The form state the last visit saved, for the Renderer's `initialState`. */
+  get initialState(): Record<string, unknown> {
+    return this.restored?.formState ?? {};
+  }
+
+  /** The Renderer's state changed (a field was typed in): save it with the screen. */
+  stateChanged(state: Record<string, unknown>): void {
+    this.formState = state;
+    this.persist();
+  }
+
+  private persist(): void {
+    const session = this.link?.sessionByte ?? this.snap.session;
+    const library = this.libSha || this.restored?.library;
+    if (session === null || !library) return;
+    save(this.storage, { program: this.program.base, session, library, formState: this.formState });
   }
 
   subscribe = (cb: () => void): (() => void) => {
@@ -183,8 +224,21 @@ export class Phone {
   private async open(): Promise<void> {
     // What this build can render and decode, sent back in HELLO_ACK and checked against HELLO.
     const lib = await libraryHash(library.toJSONSchema());
+    this.libSha = lib.sha256;
+    if (this.restored && this.restored.library !== lib.sha256) {
+      // Saved by another build: its program may not render here, and its session is the old one's.
+      clear(this.storage);
+      this.restored = null;
+      this.formState = {};
+      this.program.reset();
+      this.set({ program: "", session: null });
+    }
     const transport = this.options.transport === "audio" ? this.audioTransport() : new BroadcastChannelTransport({ mtu: this.options.audio.frameMax, impairment: { ...this.options.impairment } });
-    const link = new ReceiverLink({ transport, identity: { libHash: hash4FromHex(lib.sha256), dictId: DICT_ID, dictHash: hash4FromHex(DICT_SHA256) } });
+    const link = new ReceiverLink({
+      transport,
+      identity: { libHash: hash4FromHex(lib.sha256), dictId: DICT_ID, dictHash: hash4FromHex(DICT_SHA256) },
+      persistedSession: this.restored?.session ?? null,
+    });
     this.transport = transport;
     this.link = link;
     this.tools = phoneToolProvider(link, TOOL_NAMES);
@@ -273,7 +327,10 @@ export class Phone {
     if (this.msgId === msgId) return;
     this.msgId = msgId;
     this.asked.clear();
-    this.set({ chips: [], bytesIn: 0, error: null });
+    this.msgTexts.clear();
+    this.msgBase = this.program.base;
+    this.msgPatch = false;
+    this.set({ chips: [], bytesIn: 0, bytes: null, error: null });
   }
 
   private wire(link: ReceiverLink, transport: Transport): void {
@@ -282,7 +339,9 @@ export class Phone {
       if (e.direction === "in" && e.frame.dir === 1) return; // our own echo
       this.log(e.direction, e.frame, e.bytes);
       if (e.direction === "out") this.set({ bytesOut: this.snap.bytesOut + e.bytes });
-      else if (e.frame.dir === 0 && e.frame.msgId !== 0) {
+      else if (e.frame.dir === 0 && (e.frame.type === FrameType.STMT || e.frame.type === FrameType.END)) {
+        // Only a program's own frames start or extend the message on screen. ACK and RPC_RESULT
+        // carry the msgId of the phone's own ACTION or call, not a new message.
         this.begin(e.frame.msgId);
         this.set({ bytesIn: this.snap.bytesIn + e.bytes });
       }
@@ -291,14 +350,22 @@ export class Phone {
       if (e.reset) {
         this.program.reset();
         this.msgId = null;
-        this.set({ program: "", streaming: false, chips: [], bytesIn: 0 });
+        this.formState = {};
+        this.set({ program: "", streaming: false, chips: [], bytesIn: 0, bytes: null });
         this.setStatus({ receiving: null, waitingFor: null, newSessionAt: Date.now() });
       }
       this.set({ session: e.session });
+      // Saved at once: after a reload the phone must keep the session, because the laptop does
+      // not send HELLO again once it has been answered (SPEC §9, A5).
+      this.persist();
     });
     link.events.on("statement", (e) => {
       this.begin(e.msgId);
       this.program.statement(e.msgId, e.seq, e.text, e.patch);
+      this.msgTexts.set(e.seq, e.text);
+      this.msgPatch ||= e.patch;
+      const texts = [...this.msgTexts.entries()].sort(([a], [b]) => a - b).map(([, t]) => t);
+      this.set({ bytes: measureMessage(this.msgBase, texts, this.msgPatch) });
       this.chip(e.seq, { name: NAME.exec(e.text)?.[1] ?? `#${e.seq}`, state: "arrived" });
       this.set({ program: this.program.display, streaming: true });
       if (this.asked.delete(e.seq)) this.setStatus({ waitingFor: this.asked.size || null });
@@ -317,6 +384,7 @@ export class Phone {
       for (const seq of e.missing ?? []) this.chip(seq, { state: "missing" });
       this.asked.clear();
       this.set({ program: this.program.display, streaming: false });
+      this.persist();
       this.setStatus({ receiving: null, waitingFor: null, completed: { at: Date.now(), bytes: e.bytes, ms: e.ms, missing: e.missing?.length ?? 0 } });
     });
     link.events.on("verified", (e) => {

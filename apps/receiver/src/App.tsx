@@ -22,8 +22,19 @@ export function App({ phone }: { phone: Phone }) {
           <span className="spacer" />
           {!s.online && <span className="badge">Offline</span>}
         </div>
-        <div className="sub mono">{s.bytesIn > 0 ? `${s.bytesIn} B received` : " "}</div>
+        <div className="sub mono" data-testid="bytes">
+          {s.bytesIn > 0 ? `${s.bytesIn} B received${s.bytes?.jsonRaw ? ` · as JSON ${s.bytes.jsonRaw} B` : ""}` : " "}
+        </div>
       </header>
+      {s.program && phone.needsGesture && s.mic !== "on" && (
+        // A screen restored from the last visit hides the empty page's button: offer it here.
+        <div className="listen-bar">
+          <span>{s.error ?? "Saved screen. Tap to keep receiving."}</span>
+          <button className="listen" onClick={() => void phone.start()} disabled={s.mic === "starting"} data-testid="listen">
+            {s.mic === "starting" ? "Starting…" : "Start listening"}
+          </button>
+        </div>
+      )}
       <main className="screen" data-testid="screen">
         {s.program ? (
           <Renderer
@@ -35,6 +46,8 @@ export function App({ phone }: { phone: Phone }) {
               if (r) defaults.current = r.stateDeclarations;
             }}
             onAction={(e) => phone.action(e, defaults.current)}
+            initialState={phone.initialState}
+            onStateUpdate={(st) => phone.stateChanged(st)}
           />
         ) : (
           <div className="empty">
@@ -68,7 +81,7 @@ function CopyLog({ s }: { s: Snapshot }) {
   const [copied, setCopied] = useState(false);
   const log = () =>
     JSON.stringify(
-      { at: new Date().toISOString(), transport: s.transport, audio: s.audio, mic: s.mic, session: s.session, status: s.status.text, bytesIn: s.bytesIn, bytesOut: s.bytesOut, chips: s.chips, frames: s.frames, versions: s.versions, error: s.error },
+      { at: new Date().toISOString(), transport: s.transport, audio: s.audio, mic: s.mic, session: s.session, status: s.status.text, bytesIn: s.bytesIn, bytes: s.bytes, bytesOut: s.bytesOut, chips: s.chips, frames: s.frames, versions: s.versions, error: s.error },
       null,
       1,
     );
@@ -126,6 +139,18 @@ function Details({ s }: { s: Snapshot }) {
             <dd>{s.versions.library}</dd>
             <dt>Dictionary</dt>
             <dd>{s.versions.dictionary}</dd>
+            {s.bytes && (
+              <>
+                <dt>OpenUI raw</dt>
+                <dd data-testid="bytes-raw">{s.bytes.openuiRaw} B</dd>
+                <dt>OpenUI codec A</dt>
+                <dd data-testid="bytes-codec">{s.bytes.codecA} B</dd>
+                <dt>JSON raw</dt>
+                <dd data-testid="bytes-json">{s.bytes.jsonRaw} B</dd>
+                <dt>JSON deflated</dt>
+                <dd data-testid="bytes-json-deflated">{s.bytes.jsonDeflated} B</dd>
+              </>
+            )}
             <dt>Phone sent</dt>
             <dd>{s.bytesOut} B</dd>
           </dl>

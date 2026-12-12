@@ -32,9 +32,6 @@ html, body { margin: 0; background: var(--bg); color: var(--text); }
 .screen { flex: 1; background: #fff; color: #111; padding: 1.25rem 1rem; }
 .empty { color: #555; text-align: center; padding: 25vh 1.5rem 0; }
 .empty p { max-width: 22rem; margin: 0.75rem auto; color: var(--muted); }
-.listen { margin: 1.25rem auto 0.5rem; display: block; font: inherit; font-weight: 600; font-size: 1.05rem; padding: 0.85rem 1.75rem; border-radius: 999px; border: 0; background: var(--green); color: var(--bg); cursor: pointer; }
-.listen:disabled { opacity: 0.6; cursor: default; }
-.empty p { max-width: 22rem; margin: 0.75rem auto; }
 .listen { margin: 1rem auto 0.5rem; display: block; font: inherit; font-weight: 600; font-size: 1.05rem; padding: 0.85rem 1.75rem; border-radius: 999px; border: 0; background: var(--accent, #1d6b4f); color: #fff; cursor: pointer; }
 .listen:disabled { opacity: 0.6; cursor: default; }
 .wordmark { font-size: 1.6rem; font-weight: 700; letter-spacing: 0.04em; color: #111; }
@@ -56,3 +53,5 @@ html, body { margin: 0; background: var(--bg); color: var(--text); }
 .error { color: var(--red); margin: 0; font-size: 0.85rem; }
 .demo { color: var(--muted); font-size: 0.75rem; margin: 0.2rem 0 0; }
 .copy { font: inherit; font-size: 0.8rem; background: none; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 0.3rem 0.7rem; margin: 0.5rem 0; cursor: pointer; }
+.listen-bar { display: flex; align-items: center; gap: 0.75rem; padding: 0.5rem 1rem; background: var(--panel); border-bottom: 1px solid var(--line); font-size: 0.9rem; color: var(--muted); }
+.listen-bar .listen { margin: 0 0 0 auto; padding: 0.45rem 1.1rem; font-size: 0.95rem; background: var(--green); color: var(--bg); }
