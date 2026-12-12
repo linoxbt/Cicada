@@ -23,7 +23,9 @@
     "corpus:gen": "tsx --env-file-if-exists=.env scripts/gen-corpus.ts",
     "corpus:json": "tsx scripts/gen-json-corpus.ts",
     "dict:build": "tsx scripts/build-dict.ts",
-    "bench:link": "tsx scripts/bench-link.ts"
+    "bench:link": "tsx scripts/bench-link.ts",
+    "server": "pnpm --filter @cicada/server dev",
+    "server:replay": "pnpm --filter @cicada/server replay"
   },
   "dependencies": {
     "ggwave": "0.4.0"

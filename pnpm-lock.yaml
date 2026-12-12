@@ -57,9 +57,18 @@ importers:
       '@cicada/library':
         specifier: workspace:*
         version: link:../../packages/library
+      '@cicada/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+      '@hono/node-server':
+        specifier: 2.1.11
+        version: 2.1.11(hono@5.0.2)
       '@openuidev/lang-core':
         specifier: 1.3.0
         version: 1.3.0(zod@4.6.7)
+      hono:
+        specifier: 5.0.2
+        version: 5.0.2
       openai:
         specifier: ^7.74.0
         version: 7.74.0(zod@4.6.7)
@@ -70,6 +79,9 @@ importers:
       '@types/node':
         specifier: ^26.6.12
         version: 26.6.12
+      tsx:
+        specifier: ^4.23.15
+        version: 4.23.15
 
   packages/library:
     dependencies:
@@ -499,6 +511,12 @@ packages:
 
   '@floating-ui/utils@0.2.12':
     resolution: {integrity: sha512-HpCo8tmWzLVad5s2d19EhAz5zqrrQ6s69qd6moPMQvkOuSwDT1YgRfWSVuc4ennqrgv3OHppiOGMQ7oC13yIww==}
+
+  '@hono/node-server@2.1.11':
+    resolution: {integrity: sha512-KzKz9vl4vvr1vgLHamj+g5uonbrj5NwAdO3yzOS6cd2HjALVeOgTgeZOyAzNxejbkfOOPIcvuf/Tg8l1pEFLog==}
+    engines: {node: '>=20'}
+    peerDependencies:
+      hono: ^4 || ^5.0.0-0
 
   '@inquirer/ansi@2.1.2':
     resolution: {integrity: sha512-gs91nc/KlpNAEWKdSrxZ+Sqwv/IxWMXvGkORdr0gmAz1eDre1o9Y7RCusRMS78TvUyNGiy+nPjQpIsMk2FDZfg==}
@@ -1800,6 +1818,10 @@ packages:
   highlightjs-vue@1.0.0:
     resolution: {integrity: sha512-PDEfEF102G23vHmPhLyPboFCD+BkMGu+GuJe2d9/eH4FsCwvgBpnc9n0pGE+ffKdph38s6foEZiEjdgHdzp+IA==}
 
+  hono@5.0.2:
+    resolution: {integrity: sha512-vaAqPgcBs82Oe037YZbFX8gzufCZ6iUQWuRRbAdOI1Gw2CWXaJ0Ytdi0BAFyiKfMn6t7HimkOWtpldE9ne547w==}
+    engines: {node: '>=22.12.0'}
+
   html-url-attributes@3.0.1:
     resolution: {integrity: sha512-ol6UPyBWqsrO6EJySPz2O7ZSr856WDrEzM5zMqp+FJJLGMW35cLYmmZnl0vztAZxRUoNZJFTCohfjuIJ8I4QBQ==}
 
@@ -2747,6 +2769,10 @@ snapshots:
       react-dom: 19.3.1(react@19.3.1)
 
   '@floating-ui/utils@0.2.12': {}
+
+  '@hono/node-server@2.1.11(hono@5.0.2)':
+    dependencies:
+      hono: 5.0.2
 
   '@inquirer/ansi@2.1.2': {}
 
@@ -4028,6 +4054,8 @@ snapshots:
   highlight.js@10.7.3: {}
 
   highlightjs-vue@1.0.0: {}
+
+  hono@5.0.2: {}
 
   html-url-attributes@3.0.1: {}
 

@@ -25,6 +25,8 @@ export interface ChatRequest {
   messages: ChatMessage[];
   maxTokens: number;
   temperature?: number;
+  /** Which kind of turn this is, for logs and replay mode. Not sent to the model. */
+  mode?: "full" | "patch" | "fix";
 }
 
 export interface ChatChunk {

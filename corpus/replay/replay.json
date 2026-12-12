@@ -1,0 +1,9 @@
+{
+  "source": "spec",
+  "note": "Stand-ins written from the spec's reference programs (SPEC §7 Examples 1-2, §14). Replace with recordings from real Nebius runs on Dec 18 (SPEC §8 Replay mode). The server picks a turn by mode, then by the first entry whose keywords appear in the user's text or the action message; otherwise the first entry of that mode.",
+  "turns": [
+    { "file": "first-screen.oui", "mode": "full", "keywords": [] },
+    { "file": "clinics-patch.oui", "mode": "patch", "keywords": ["registered", "clinic"] },
+    { "file": "children-patch.oui", "mode": "patch", "keywords": ["children", "child", "under five", "under 5"] }
+  ]
+}
