@@ -9,3 +9,4 @@ test-results/
 playwright-report/
 scripts/audio-spike/e2e/.artifacts/
 .DS_Store
+.vitest/
