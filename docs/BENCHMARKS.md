@@ -578,6 +578,7 @@ Found while building the spike, Dec 11–12, in Node and headless Chromium:
 | Unit and property tests, all packages (Dec 12, end of Phase 6): adds the phone's tool cache and 2 s debounce, result trimming, demo-data reset, both encodings and the fragment reset (A16), a room that loses one exact sound every time, and a NACK heard twice or arriving after the ACK | `pnpm test` | 379 passed |
 | Gate D, simulated: the whole demo as sound, 8 trials at 1 m quiet and 3 with people talking (§11) | `pnpm gate:d` | passed, 8 of 8; about 1.5 min on 4 cores |
 | Gate C re-run with A16 (§9) | `pnpm gate:c` | passed; worst recovery times shorter |
+| Integration tests 2 and 3, Gate D in the browser, and the phone app loading offline, with the spike, Gate B, reload and phone-sound tests | `pnpm test:e2e` | 11 passed (13 min) |
 
 ## 6. Model choice (Phase 1, M2)
 
