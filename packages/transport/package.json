@@ -1,0 +1,17 @@
+{
+  "name": "@cicada/transport",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The Transport interface (SPEC §11), a clock abstraction, and the loopback and BroadcastChannel transports with simulated loss, reordering and duplication",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "fast-check": "^4.11.0"
+  }
+}
