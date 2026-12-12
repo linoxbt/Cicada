@@ -165,6 +165,9 @@ export class SenderSession {
       this.acked = true;
       return { kind: "synced" };
     }
+    // Any other frame from the receiver carrying our session proves it adopted the session,
+    // so a lost HELLO_ACK does not keep HELLO going forever.
+    if (!this.blockedFlag) this.acked = true;
     return { kind: "accept" };
   }
 }

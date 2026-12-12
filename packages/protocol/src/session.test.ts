@@ -144,6 +144,12 @@ describe("SenderSession", () => {
     expect(s.handle(frame({ dir: 1, type: FrameType.ACK, session: before, msgId: 1 }))).toEqual({ kind: "drop", reason: "other-session" });
   });
 
+  it("counts any receiver frame in its session as proof of sync (a lost HELLO_ACK)", () => {
+    const s = new SenderSession();
+    expect(s.handle(frame({ dir: 1, type: FrameType.ACK, session: s.session, msgId: 1 }))).toEqual({ kind: "accept" });
+    expect(s.needsHello).toBe(false);
+  });
+
   it("drops its own echo", () => {
     const s = new SenderSession();
     expect(s.handle(stmt(s.session))).toEqual({ kind: "drop", reason: "echo" });
