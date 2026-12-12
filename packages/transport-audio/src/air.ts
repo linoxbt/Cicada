@@ -29,6 +29,11 @@ export interface SharedAirOptions {
   clock: Clock;
   path?: AirPath;
   noise?: AirNoise;
+  /**
+   * Each microphone's own electrical noise, added after a cover: a finger muffles the room,
+   * not the microphone's hiss. None by default.
+   */
+  selfNoise?: AirNoise;
 }
 
 /** The identity path: every device hears every other one, and itself, exactly as played. */
@@ -68,6 +73,8 @@ interface Listener {
   timer: TimerHandle | null;
   /** Clock time at which sample 0 was captured. */
   t0: number;
+  /** Windows in which the microphone is covered: captured sound is scaled by `gain`. */
+  covers: { fromMs: number; toMs: number; gain: number }[];
 }
 
 export interface AirTransmission {
@@ -82,19 +89,23 @@ export class SharedAir {
   readonly transmissions: AirTransmission[] = [];
   private readonly path: AirPath;
   private readonly noise: AirNoise;
+  private readonly selfNoise: AirNoise | null;
   private readonly listeners = new Map<string, Listener>();
+  /** Called as each transmission starts, before anyone hears it (tests use it to time a cover). */
+  onTransmission: ((tx: AirTransmission) => void) | null = null;
 
   constructor(opts: SharedAirOptions) {
     this.clock = opts.clock;
     this.path = opts.path ?? WIRE_PATH;
     this.noise = opts.noise ?? faintNoise();
+    this.selfNoise = opts.selfNoise ?? null;
   }
 
   /** A speaker and microphone in this air. */
   device(id: string, sampleRate = 48_000): AudioIO & AirDevice {
     if (this.listeners.has(id)) throw new Error(`device ${id} already exists`);
     const device: AirDevice = { id, sampleRate };
-    const l: Listener = { device, segments: [], pos: 0, chunk: 0, onChunk: null, timer: null, t0: this.clock.now() };
+    const l: Listener = { device, segments: [], pos: 0, chunk: 0, onChunk: null, timer: null, t0: this.clock.now(), covers: [] };
     this.listeners.set(id, l);
     return {
       id,
@@ -115,6 +126,18 @@ export class SharedAir {
     };
   }
 
+  /**
+   * Covers a microphone from `fromMs` to `toMs` (clock time): the sound it captures then,
+   * background noise included, is scaled by `gain`; its own `selfNoise` is not. A finger over a phone's microphone takes
+   * off about 40 dB, the default. The window may start in the past, as long as those samples
+   * have not been captured yet.
+   */
+  cover(id: string, fromMs: number, toMs: number, gain = 0.01): void {
+    const l = this.listeners.get(id);
+    if (!l) throw new Error(`no device ${id}`);
+    l.covers.push({ fromMs, toMs, gain });
+  }
+
   private play(from: AirDevice, wave: Float32Array): Promise<void> {
     const startMs = this.clock.now();
     const durMs = (wave.length / from.sampleRate) * 1000;
@@ -124,7 +147,9 @@ export class SharedAir {
       const start = Math.max(l.pos, Math.round(((startMs - l.t0) / 1000) * l.device.sampleRate));
       l.segments.push({ start, data });
     }
-    this.transmissions.push({ from: from.id, startMs, endMs: startMs + durMs });
+    const tx = { from: from.id, startMs, endMs: startMs + durMs };
+    this.transmissions.push(tx);
+    this.onTransmission?.(tx);
     return new Promise((resolve) => this.clock.setTimeout(resolve, durMs));
   }
 
@@ -145,6 +170,15 @@ export class SharedAir {
       const a = Math.max(pos, s.start);
       const b = Math.min(end, s.start + s.data.length);
       for (let i = a; i < b; i++) out[i - pos] = (out[i - pos] as number) + (s.data[i - s.start] as number);
+    }
+    for (const c of l.covers) {
+      const a = Math.max(pos, Math.round(((c.fromMs - l.t0) / 1000) * l.device.sampleRate));
+      const b = Math.min(end, Math.round(((c.toMs - l.t0) / 1000) * l.device.sampleRate));
+      for (let i = a; i < b; i++) out[i - pos] = (out[i - pos] as number) * c.gain;
+    }
+    if (this.selfNoise) {
+      const hiss = this.selfNoise(l.device, chunk);
+      for (let i = 0; i < chunk; i++) out[i] = (out[i] as number) + (hiss[i] as number);
     }
     l.segments = l.segments.filter((s) => s.start + s.data.length > end);
     l.pos = end;

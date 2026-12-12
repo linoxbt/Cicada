@@ -97,6 +97,9 @@ export function signalRmsOf(gg: GgwaveModule, config: AudioConfig): number {
   }
 }
 
+/** A finger over a phone's microphone: about 40 dB less of everything. */
+export const FINGER_GAIN = 0.01;
+
 export interface TrialOptions {
   scenario: Scenario;
   /** The row this trial reports under; the scenario's id when omitted. */
@@ -105,6 +108,11 @@ export interface TrialOptions {
   config?: AudioConfig;
   /** Simulated seconds before giving up. */
   limitS?: number;
+  /**
+   * Cover the phone's microphone (a finger, 40 dB) for the laptop's Nth transmission, counting
+   * HELLO as 1 (PHASES Phase 5 exit: NACK recovery after covering the mic).
+   */
+  coverTx?: number;
 }
 
 export async function runTrial(gg: GgwaveModule, opts: TrialOptions): Promise<TrialResult> {
@@ -112,6 +120,12 @@ export async function runTrial(gg: GgwaveModule, opts: TrialOptions): Promise<Tr
   const config = opts.config ?? DEFAULT_AUDIO_CONFIG;
   const clock = new VirtualClock();
   const air = new SharedAir({ clock, ...roomAir({ scenario, signalRms: signalRmsOf(gg, config), seed }) });
+  if (opts.coverTx) {
+    let n = 0;
+    air.onTransmission = (tx) => {
+      if (tx.from === "laptop" && ++n === opts.coverTx) air.cover("phone", tx.startMs, tx.endMs, FINGER_GAIN);
+    };
+  }
   const laptopAudio = new AudioTransport({ io: air.device("laptop", 48_000), config, clock, ggwave: gg });
   const phoneAudio = new AudioTransport({ io: air.device("phone", scenario.captureRate), config, clock, ggwave: gg });
   const laptop = new CountingSender(laptopAudio);

@@ -27,7 +27,7 @@ export interface RoomAirOptions {
 }
 
 /** Path and noise for a SharedAir that behaves like the scenario's room. */
-export function roomAir(opts: RoomAirOptions): { path: AirPath; noise: AirNoise } {
+export function roomAir(opts: RoomAirOptions): { path: AirPath; noise: AirNoise; selfNoise: AirNoise } {
   const { scenario: s, signalRms, seed } = opts;
   const room = s.acoustics ?? LIVING_ROOM;
   const level = s.signalSplAt1m ?? s.devices.signalSplAt1m;
@@ -61,37 +61,56 @@ export function roomAir(opts: RoomAirOptions): { path: AirPath; noise: AirNoise 
     return ratio === 1 ? atMic : resample(atMic, ratio);
   };
 
-  // Background noise in 4 s blocks per listener: room noise plus microphone hiss, filtered by
-  // the microphone, at the listener's own sample rate.
+  // Background noise in 4 s blocks per listener, at the listener's own sample rate: the room's
+  // noise and the microphone's own hiss, both filtered by the microphone. They are separate
+  // streams because a finger over the microphone muffles the room but not the hiss
+  // (SharedAir.cover). Each block draws the room noise, then the hiss, from one generator.
   const BLOCK_S = 4;
-  const streams = new Map<string, { buf: Float32Array; at: number; r: () => number }>();
-  const noise: AirNoise = (to, n) => {
+  interface Queue {
+    bufs: Float32Array[];
+    at: number;
+  }
+  const streams = new Map<string, { r: () => number; room: Queue; hiss: Queue }>();
+  const stateOf = (to: AirDevice) => {
     let st = streams.get(to.id);
     if (!st) {
-      st = { buf: new Float32Array(0), at: 0, r: rng((seed * 31 + to.id.length * 7919 + to.id.charCodeAt(0)) >>> 0) };
+      st = { r: rng((seed * 31 + to.id.length * 7919 + to.id.charCodeAt(0)) >>> 0), room: { bufs: [], at: 0 }, hiss: { bufs: [], at: 0 } };
       streams.set(to.id, st);
     }
+    return st;
+  };
+  const block = (to: AirDevice, st: ReturnType<typeof stateOf>) => {
+    const len = Math.round(BLOCK_S * to.sampleRate);
+    const bg = s.noise === "quiet" ? pinkNoise(len, st.r) : babbleNoise(len, to.sampleRate, st.r);
+    setRms(bg, splToRms(NOISE_SPL[s.noise]));
+    const hiss = whiteNoise(len, st.r);
+    setRms(hiss, splToRms(s.devices.mic.selfNoiseSpl));
+    applyBiquads(bg, micFilters(s.devices, to.sampleRate));
+    applyBiquads(hiss, micFilters(s.devices, to.sampleRate));
+    st.room.bufs.push(bg);
+    st.hiss.bufs.push(hiss);
+  };
+  const read = (to: AirDevice, which: "room" | "hiss", n: number) => {
+    const st = stateOf(to);
+    const q = st[which];
     const out = new Float32Array(n);
     let filled = 0;
     while (filled < n) {
-      if (st.at >= st.buf.length) {
-        const len = Math.round(BLOCK_S * to.sampleRate);
-        const bg = s.noise === "quiet" ? pinkNoise(len, st.r) : babbleNoise(len, to.sampleRate, st.r);
-        setRms(bg, splToRms(NOISE_SPL[s.noise]));
-        const hiss = whiteNoise(len, st.r);
-        setRms(hiss, splToRms(s.devices.mic.selfNoiseSpl));
-        for (let i = 0; i < len; i++) bg[i] = (bg[i] as number) + (hiss[i] as number);
-        applyBiquads(bg, micFilters(s.devices, to.sampleRate));
-        st.buf = bg;
-        st.at = 0;
-      }
-      const take = Math.min(n - filled, st.buf.length - st.at);
-      out.set(st.buf.subarray(st.at, st.at + take), filled);
-      st.at += take;
+      if (q.bufs.length === 0) block(to, st);
+      const buf = q.bufs[0] as Float32Array;
+      const take = Math.min(n - filled, buf.length - q.at);
+      out.set(buf.subarray(q.at, q.at + take), filled);
+      q.at += take;
       filled += take;
+      if (q.at >= buf.length) {
+        q.bufs.shift();
+        q.at = 0;
+      }
     }
     return out;
   };
+  const noise: AirNoise = (to, n) => read(to, "room", n);
+  const selfNoise: AirNoise = (to, n) => read(to, "hiss", n);
 
-  return { path, noise };
+  return { path, noise, selfNoise };
 }

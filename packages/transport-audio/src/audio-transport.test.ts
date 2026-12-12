@@ -133,4 +133,69 @@ describe("AudioTransport over a perfect wire", () => {
     sender.stop();
     receiver.stop();
   }, 120_000);
+
+  it("loses the statement played while the phone's microphone is covered, and gets it back through NACK", async () => {
+    const clock = new VirtualClock();
+    const { air, laptop, phone } = pair(clock);
+    const random = seeded(11);
+    const sender = new SenderLink({ transport: laptop, hello: { ...TEST_IDENTITY, protocolId: protocolId(laptop.config.protocol) }, clock, random });
+    const receiver = new ReceiverLink({ transport: phone, identity: TEST_IDENTITY, clock, random });
+    const program = new ReceiverProgram();
+    const heard: { type: string; seq: number; at: number }[] = [];
+    const texts: string[] = [];
+    const bySeq = new Map<number, string>();
+    let nackAt: number | null = null;
+    let complete: { missing: number[] | null; rounds: number } | null = null;
+    receiver.events.on("frame", (e) => {
+      if (e.direction === "in" && e.frame.dir === SENDER_DIR) heard.push({ type: e.frame.type === FrameType.STMT ? "stmt" : "other", seq: e.frame.seq, at: clock.now() });
+    });
+    receiver.events.on("statement", (e) => {
+      texts.push(e.text);
+      bySeq.set(e.seq, e.text);
+      program.statement(e.msgId, e.seq, e.text, e.patch);
+    });
+    receiver.events.on("nack", () => (nackAt ??= clock.now()));
+    receiver.events.on("complete", (e) => {
+      program.complete(e.msgId);
+      complete = { missing: e.missing, rounds: e.rounds };
+    });
+    let acked = false;
+    sender.events.on("acked", () => (acked = true));
+
+    // Cover the phone's microphone for the laptop's third transmission: HELLO, then the first
+    // statement, then this one.
+    let laptopTx = 0;
+    let covered: { startMs: number; endMs: number } | null = null;
+    air.onTransmission = (tx) => {
+      if (tx.from !== "laptop" || ++laptopTx !== 3) return;
+      covered = tx;
+      // On a perfect wire the signal is far above the faint noise, so even a finger's 40 dB
+      // leaves it decodable; cover it completely here. The room simulation uses 40 dB.
+      air.cover("phone", tx.startMs, tx.endMs, 0);
+    };
+
+    const startP = Promise.all([receiver.start(), sender.start()]);
+    await clock.advance(10);
+    await startP;
+    const statements = statementsOf(corpus("spec-clinics-patch"));
+    sender.send(statements, { patch: false });
+    await clock.runUntil(clock.now() + 240_000, () => acked);
+    await clock.advance(2000);
+
+    expect(covered).not.toBeNull();
+    const c = covered as unknown as { startMs: number; endMs: number };
+    // Nothing was decoded from under the cover.
+    expect(heard.filter((h) => h.at > c.startMs && h.at <= c.endMs + 300)).toEqual([]);
+    // The phone asked once, the laptop resent, and the screen is exactly what was sent.
+    expect(nackAt).not.toBeNull();
+    expect(complete).toEqual({ missing: [], rounds: 1 });
+    expect(acked).toBe(true);
+    expect(texts).toHaveLength(statements.length);
+    expect([...texts].sort()).toEqual(statements.map((s) => s.text).sort());
+    // Statements go out in priority order; the screen is built in seq order (SPEC §12).
+    expect(program.base).toBe(applyMessage("", [...bySeq.entries()].sort(([a], [b]) => a - b).map(([, t]) => t), false));
+    sender.stop();
+    receiver.stop();
+  }, 180_000);
 });
+
