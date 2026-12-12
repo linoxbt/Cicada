@@ -182,8 +182,27 @@ Found along the way:
 
 **Exit, Gate C (hard).** A full first screen over the air at 1 m with 90% or more first-pass frames. If it fails, stop and switch to Tell.
 
+**Status (Dec 12): Gate C passed, simulated.** In the simulated room at 1 m, 10 of 10 trials delivered the full first screen exactly, and 99.3% of statement frames arrived first time (bar: 90%; worst trial 92.9%). `docs/BENCHMARKS.md` §9. Built and tested:
+- `packages/transport-audio`:
+  - the modem, built from the Phase 0 wrapper: one decoder in the deployment's DSS mode and protocol, captured in rate-scaled chunks (A11)
+  - band-limited busy detection against an adaptive noise floor, with the device's own sound ignored for 600 ms after it plays
+  - `AudioTransport` with a playback queue, `WebAudioIO` (AudioWorklet capture, microphone processing off), the screen wake lock, and the settings from `.env` (A12)
+- `SharedAir`: a simulated medium on the virtual clock. Its tests run the transport over a perfect wire; `pnpm gate:c` runs it through the room model (speakers, microphones, reverberation, noise, clock drift between the devices), with both devices hearing each other and themselves.
+- Both apps on sound:
+  - The console has a "sound (speaker and microphone)" transport, a microphone indicator, the link settings line and a "Copy log" button.
+  - The phone uses sound by default. It starts on the "Start listening" tap, shows the microphone level, holds the wake lock and has "Copy log". `?transport=broadcast` keeps the Gate B setup.
+- Integration test 4, promoted: Chromium plays the phone a recording of the real first screen through a fake microphone, and the phone renders it (`pnpm test:e2e`, project `phone-sound`).
+- `docs/GATE_C.md`: the checklist for the run on real devices.
+
+Found along the way:
+- **A stall in the link.** At 44.1 kHz, the link's quiet wait could be left with a fraction of a millisecond below what a timer can represent, and it then re-armed a zero-length timer forever. The simulation found it (one trial ran out of memory); the wait now ends below 1 µs, with a regression test.
+- **Status hidden by the reply.** Over sound, the phone's HELLO_ACK and ACK play for longer than the 3 s "Received …" flash, so the flash never showed. Flashes covered by sending now restart when the reply has played.
+- **Reverberant rooms.** In a live room (RT60 0.8 s), AUDIBLE_FAST fails: the phone never decodes HELLO. ULTRASOUND_NORMAL completes there in 75 s (117 s with one NACK round). The same pattern showed in the simulated Gate A.
+- **The phone build** needs Vite's `runner` config loader, because its config reads the shared settings code; the `native` loader cannot resolve extensionless imports. Vite warns that `runner` goes away in Vite 9; we stay on Vite 8.
+
 **Owner**
-- Without devices, the agent runs Gate C through the simulated channel, marked simulated. With devices, run it on the laptop and phone: one full first screen at 1 m. The agent supplies a checklist and the logs to send back.
+- Run Gate C on real devices with `docs/GATE_C.md` when a laptop and Android phone are available. The agent reads the two copied logs and records the result. Until then, Gate C stands as simulated.
+- Decision, the protocol for a reverberant room. Default: keep AUDIBLE_FAST, and switch to `CICADA_PROTOCOL=ULTRASOUND_NORMAL` in `.env` (rebuild the phone) if the demo room echoes. The first screen then takes about 75 s instead of 56 s.
 
 ## Phase 5: Recovery, sessions and byte HUD
 

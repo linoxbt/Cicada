@@ -57,10 +57,26 @@ Open `https://localhost:5173`. With **loopback** the phone runs inside the conso
 pnpm bench:link --runs 200   # recovery and timing over simulated loss (seeded, about 4 s)
 ```
 
+## Over sound (Phase 4)
+
+The same three processes. The phone page now listens through the microphone by default; `?transport=broadcast` brings back the two-tab mode.
+
+1. On the laptop, open `https://localhost:5173` and choose **sound (speaker and microphone)** in the Transport menu.
+2. On an Android phone running Chrome, on the same Wi-Fi, open `https://<laptop-ip>:5173/phone/` and tap **Start listening**. Once the page has loaded, the phone can go into airplane mode.
+3. Press **Send** on the laptop.
+
+The four `CICADA_*` lines of `.env` (protocol, DSS, volume, frame size) set the sound for both apps. The server checks them at start. The phone builds them in, so restart `pnpm receiver` and reload the phone after changing them. A phone URL can override them for one session (`?protocol=AUDIBLE_NORMAL&dss=off&volume=40&frameMax=60`). Chrome on Android is the target. iOS Safari is untested.
+
+`docs/GATE_C.md` is the over-the-air checklist on real devices. Without devices, the same test runs in a simulated room:
+
+```sh
+pnpm gate:c          # Gate C in the simulated room: first screen at 1 m, plus other conditions (about 4 min)
+```
+
 ## Checks
 
 ```sh
 pnpm typecheck
 pnpm test           # unit tests: spike, simulator, library, server, protocol, corpus and dictionary
-pnpm test:e2e       # Chromium: the spike with a fake microphone, and Gate B (console and phone in two tabs)
+pnpm test:e2e       # Chromium: the spike and the phone with a fake microphone, and Gate B (console and phone in two tabs)
 ```

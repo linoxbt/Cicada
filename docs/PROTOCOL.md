@@ -157,6 +157,16 @@ Any in-session receiver frame (an ACK, a NACK, an RPC_CALL) also marks the sende
 
 Measured on simulated air (200 seeded runs per loss rate, 20% reorder, 10% duplication) in [BENCHMARKS.md §7](BENCHMARKS.md#7-link-recovery-phase-3-m7).
 
+## Audio transport (Phase 4)
+
+`packages/transport-audio` carries frames as sound. `AudioTransport` runs on an `AudioIO`: `WebAudioIO` in the browser, or `SharedAir` in Node (a perfect wire in its tests, the simulated room for `pnpm gate:c`). The browser and the simulation run the same transport and link code.
+
+- **One transmission per frame**, encoded at once and played in order. The link spaces frames 150 ms apart. `mtu` is `CICADA_FRAME_MAX`.
+- **One decoder**, in the deployment's DSS mode, listening to the one configured protocol (A11, A12). It decodes the device's own sound too, and the link drops frames with its own `dir`, as on the loopback transport.
+- **Busy** means this side is playing, or its microphone hears sound in the protocol's band. That band is 1.8–8 kHz for the audible protocols and 13–20 kHz for ultrasound, isolated with 4th-order filters. A chunk counts as loud when its smoothed band level is 3.2 times the quietest level of the last 15 s. Three loud chunks in a row raise busy; it drops 250 ms after the last loud chunk. While the device plays, and for 600 ms after, its own sound is not counted and does not teach the floor. The spec's "idle after 1.5 s" is the link's wait (`idleMs`), which starts when busy drops.
+- **Settings** come from the four `CICADA_*` lines in `.env`. The server validates them at start and reports them in `/api/health`; the console uses those. The phone builds them in from the same `.env`, and its URL can override them.
+- **In the browser:** the microphone has echo cancellation, noise suppression and auto gain off. Capture runs in an AudioWorklet in chunks scaled to the sample rate. The phone starts only after its "Start listening" tap, and holds a screen wake lock while it listens.
+
 ## Differences from the spec text
 
 | Spec | Code | Why |
@@ -169,3 +179,5 @@ Measured on simulated air (200 seeded runs per loss rate, 20% reorder, 10% dupli
 | Retransmit store and NACK handling live in `apps/sender`; reassembly and timers in `apps/receiver` | both engines in `packages/link` | One implementation for the apps, the property tests and the benchmark. |
 | "After 3 NACK rounds, stop asking" (§12) | 3 *answered* rounds, plus up to 5 unanswered NACKs; resends repeat statements more on later rounds | The first version, which counted every NACK and resent each statement once, recovered fully in only 23% of 30%-loss runs (A13). |
 | Program hash with WebCrypto | a synchronous SHA-256 in `sha256.ts` | An async digest never resolved under the virtual clock; both give the same bytes (tested). |
+| Busy: "below the threshold for 1.5 seconds means idle" (§11) | the transport drops busy 250 ms after the last loud chunk; the link then waits 1.5 s of quiet before replying | One idle rule, in the link, for every transport. The loopback and broadcast transports report busy the same way. |
+| RMS above "a threshold" | the band level against an adaptive noise floor (3.2 times the quietest smoothed level of the last 15 s) | A fixed threshold is wrong in some room. Measuring only the protocol's band ignores rumble and most voice energy. |

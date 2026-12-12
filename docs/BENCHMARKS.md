@@ -568,6 +568,9 @@ Found while building the spike, Dec 11–12, in Node and headless Chromium:
 | Production build | `pnpm spike:build` | builds to `dist/audio-spike/`, with the AudioWorklet as a separate file |
 | Unit and property tests, all packages (Dec 12, end of Phase 3): spike, simulator, library, server routes, protocol, link scenarios (17) and M7 property tests, the phone's return path and status bar | `pnpm test` | 311 passed |
 | Gate B: console and phone in two Chromium tabs over the broadcast transport (§8) | `pnpm test:e2e` | 6 passed (with the 4 spike tests) |
+| Unit and property tests, all packages (Dec 12, end of Phase 4): adds the audio transport (modem, busy detection, the transport over a perfect wire, a whole message through both link engines), the room medium, and the stalled-wait regression | `pnpm test` | 335 passed |
+| Gate C, simulated: 9 conditions, 34 trials of the full first screen in a two-way room (§9) | `pnpm gate:c` | passed; about 4.5 min on 4 cores |
+| The phone hears a recording of the first screen through Chromium's fake microphone and renders it | `pnpm test:e2e` | 7 passed (with the spike and Gate B tests) |
 
 ## 6. Model choice (Phase 1, M2)
 
@@ -647,4 +650,30 @@ Part of the gap is fixed cost: 16 transmissions (HELLO, 14 statements, END) × (
 | No loss, Register tap on the phone | `register_household` runs on the laptop over RPC; the callout appears; the ACTION brings back the clinics patch; `list_clinics` runs over RPC; the table renders under the form with the typed name kept | passed, 1.6 min |
 
 The first test once missed the "Waiting for" status while sampling once a second; the page now records every status change itself.
+
+## 9. Gate C, simulated (Phase 4)
+
+`pnpm gate:c` sends the reference first screen (14 statements) from a simulated laptop to a simulated phone in one room. Both run the real link engines and `AudioTransport` on `SharedAir`, on the virtual clock. Each device hears the other through its speaker, the room's reverberation, the distance and its microphone, hears itself from 15 cm, and hears the room's noise; the two clocks run 40 ppm apart (100 ppm for the weak devices). The phone answers over the same air, so busy detection and turn-taking are part of every trial.
+
+A statement frame counts as first-pass when the phone decodes it before the laptop sends it a second time. A trial counts as complete only when the phone's screen is exactly the first screen, in statement order. Gate C passes when every 1 m quiet trial is complete and the pooled first-pass rate is at least 90%. The report is `docs/bench-sim/gate-c.md` (and `.json`).
+
+**Gate C (simulated): PASS.** At 1m-quiet, 10 of 10 trials delivered the full first screen exactly; 99.3% of statement frames passed first time (bar: 90.0%; worst trial 92.9%).
+
+| Condition | Room RT60 | Noise | Devices | Phone rate | Trials | First-pass frames | Worst trial | Complete | NACK rounds | Screen complete, median (max) | ACK heard, median | Phone false busy per trial |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1m-quiet (gate) | 0.5 s | quiet (35 dB SPL) | typical laptop and phone | 48 kHz | 10 | 99.3% | 92.9% | 10/10 | 1 | 55.6 s (65.1 s) | 58.7 s | 0.0 s |
+| 0.5m-quiet | 0.5 s | quiet (35 dB SPL) | typical laptop and phone | 48 kHz | 3 | 100.0% | 100.0% | 3/3 | 0 | 55.6 s (55.7 s) | 58.7 s | 0.0 s |
+| 2m-quiet | 0.5 s | quiet (35 dB SPL) | typical laptop and phone | 48 kHz | 3 | 100.0% | 100.0% | 3/3 | 0 | 55.6 s (55.7 s) | 58.7 s | 0.0 s |
+| 1m-talk | 0.5 s | talk (55 dB SPL) | typical laptop and phone | 48 kHz | 3 | 97.6% | 92.9% | 3/3 | 1 | 55.3 s (104.8 s) | 58.6 s | 0.0 s |
+| 1m-weak | 0.5 s | quiet (35 dB SPL) | weak laptop speaker and phone mic | 48 kHz | 3 | 97.6% | 92.9% | 3/3 | 1 | 55.3 s (118.7 s) | 58.4 s | 0.0 s |
+| 1m-44k | 0.5 s | quiet (35 dB SPL) | typical laptop and phone | 44.1 kHz | 3 | 97.6% | 92.9% | 3/3 | 1 | 55.3 s (65.3 s) | 58.3 s | 0.0 s |
+| 1m-dry | 0.3 s | quiet (35 dB SPL) | typical laptop and phone | 48 kHz | 3 | 100.0% | 100.0% | 3/3 | 0 | 55.3 s (55.4 s) | 58.3 s | 0.0 s |
+| 1m-live | 0.8 s | quiet (35 dB SPL) | typical laptop and phone | 48 kHz | 3 | 11.9% | 7.1% | 0/3 | 0 | — s (— s) | — s | 0.0 s |
+| 1m-live, ULTRASOUND_NORMAL | 0.8 s | quiet (35 dB SPL) | typical laptop and phone | 48 kHz | 3 | 97.6% | 92.9% | 3/3 | 1 | 75.2 s (117.0 s) | 79.3 s | 0.0 s |
+
+Reading the results:
+- **Every condition except the live room completes,** at 0.5 m, 1 m and 2 m, with people talking, with weak devices and with a phone at 44.1 kHz. A single lost frame costs one NACK round: 10 s when the NACK is heard quickly, up to about a minute when talking or a weak speaker delays the turn.
+- **The live room (RT60 0.8 s) fails on AUDIBLE_FAST:** the phone never decodes HELLO, so it never has a session. ULTRASOUND_NORMAL completes all three trials there. This is the fallback in Phase 4's Owner decision.
+- **No false busy on the phone.** Its microphone never reported busy while neither device was playing, so its replies never waited on a phantom.
+- **This is a model, not the air.** The room, the devices and the noise are calibrated estimates (§3b). The run on real devices (`docs/GATE_C.md`) is still needed, and its result replaces this one.
 
