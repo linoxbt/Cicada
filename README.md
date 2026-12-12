@@ -16,6 +16,7 @@ Node 22 or later and pnpm 10 (`corepack enable`).
 pnpm install
 pnpm spike          # HTTPS on the LAN: open https://<laptop-ip>:5173/audio-spike.html on laptop and phone
 pnpm spike:bench    # ggwave reliability with no air, as a markdown table
+pnpm spike:report   # Gate A verdict and .env settings from the CSVs in docs/bench/
 pnpm spike:build    # static build in dist/audio-spike/
 ```
 

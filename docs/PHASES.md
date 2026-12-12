@@ -31,17 +31,20 @@ This file splits [SPEC.md](SPEC.md) into eight phases, 0 to 7. They follow the b
   - a binary-safety pair covering all 256 byte values
   - a receive mode using the §11 capture path (`getUserMedia` with the three processing flags off, AudioWorklet chunks of `samplesPerFrame × rate / 48 kHz` samples, A11) that counts decodes, CRC passes and exact payload matches per setting, and exports a CSV
   - a self-test that encodes and decodes inside the page with no audio, to prove the WebAssembly bindings work on that device
+  - the ultrasound fallback for the Dec 13 retry: three opt-in ultrasound protocols on send, and a band selector on receive (A12)
+- `pnpm spike:report`: reads the CSVs in `docs/bench/`, applies the Gate A rule, writes the verdict into `docs/BENCHMARKS.md` and prints the `.env` settings.
 - Unit tests for the spike's frame format, CRC-8 and statistics.
 - A Node encode→decode test through ggwave (an early version of integration test 4).
 - A browser end-to-end test: Chromium's fake microphone plays a recorded sweep, and the receive page must decode all of it.
 - `docs/BENCHMARKS.md`: the Node airtime table, the run procedure, and the tables the over-the-air results go into.
 
-**Exit, Gate A.** 95% or better frame success at 1 m with some protocol, and at least 8 B/s effective. `CICADA_PROTOCOL`, `CICADA_VOLUME` and `FRAME_MAX` are set from the results. If it fails, retry on Dec 13 morning with DSS, smaller frames or ultrasound. Still failing by the end of Dec 13: stop and switch to Tell.
+**Exit, Gate A.** 95% or better frame success at 1 m with some protocol, and at least 8 B/s effective. `CICADA_PROTOCOL`, `CICADA_DSS`, `CICADA_VOLUME` and `CICADA_FRAME_MAX` are set from the results by `pnpm spike:report`. If it fails, retry on Dec 13 morning with DSS, smaller frames or ultrasound. Still failing by the end of Dec 13: stop and switch to Tell.
 
-**Status (Dec 12).** Everything that runs without air is built and passing: 33 unit tests, 3 Chromium fake-mic tests, and the no-air benchmark. The over-the-air sweep is waiting on the owner (procedure in `docs/BENCHMARKS.md`).
+**Status (Dec 12).** Everything that runs without air is built and passing: 70 unit tests (frame format, statistics, ggwave in both bands at 48 and 44.1 kHz, and the report), 4 Chromium fake-mic tests, and the no-air benchmark for all six protocols. The over-the-air sweep is waiting on the owner (procedure in `docs/BENCHMARKS.md` §3). Once the CSVs are in `docs/bench/`, `pnpm spike:report` gives the verdict, so Gate A is decided the same day.
 
 **Owner**
-- Run the over-the-air sweep with a laptop and an Android phone (a cloud container has no speaker or microphone). The procedure is in `docs/BENCHMARKS.md` §3. Commit the CSVs to `docs/bench/`, or hand them to the agent.
+- Run the over-the-air sweep with a laptop and an Android phone (a cloud container has no speaker or microphone). The procedure is in `docs/BENCHMARKS.md` §3. Label the distance `1m`, `0.5m` or `2m` and the room `quiet` or `talk`, because the report reads those labels. Commit the CSVs to `docs/bench/`, or hand them to the agent.
+- Only if audio fails at 1 m: the Dec 13 ultrasound runs (§3 step 9).
 - Decision, hosting for the spike page. Default: the laptop serves it with `pnpm spike`. Alternative: the agent deploys `dist/audio-spike/` to a public Netlify URL.
 
 **Parallel work.** Phase 1 doesn't touch audio, so it runs while the sweep is pending, as SPEC §17 plans for Dec 12. Phase 2 needs `FRAME_MAX` from Gate A before its frame limits are frozen.

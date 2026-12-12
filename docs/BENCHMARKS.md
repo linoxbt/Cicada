@@ -65,12 +65,12 @@ The losses depend on the payload, not only its size: an earlier run with differe
 1. On the laptop: `pnpm install`, then `pnpm spike`. Note the `Network:` URL it prints, for example `https://192.168.1.20:5173/audio-spike.html`.
 2. Open that URL on the laptop and on the Android phone (Chrome), both on the same Wi-Fi. Accept the self-signed certificate warning once on each device.
 3. On both devices, open **Self-test** and run it. It must report 0 wrong. Note the sample rate on the env line; the page adapts its chunk size to it.
-4. Fill in the labels (device, distance, room) on both devices before each run.
+4. Fill in the labels on both devices before each run: device, distance as `1m`, `0.5m` or `2m`, and room as `quiet` or `talk`. The report reads distance and room from these labels, so use the same spelling every time.
 5. Phone: **Receive → Start listening**, and allow the microphone. Keep the screen on and the phone face up.
 6. Laptop: set the volume to about 80%, then **Send → Start sweep**.
    - The defaults (3 protocols × 20/60/120 B × 20 frames, plus the 0–255 pair) take about 16 minutes per run.
    - The page shows the exact estimate before it starts.
-7. When the sweep ends, download both CSVs on the phone (**Summary CSV** and **Frames CSV**) and the **Sent CSV** on the laptop. Put them in `docs/bench/` named `<date>-<distance>-<room>-dss-<on|off>-*.csv`.
+7. When the sweep ends, download both CSVs on the phone (**Summary CSV** and **Frames CSV**) and the **Sent CSV** on the laptop. Put them in `docs/bench/` named `<date>-<distance>-<room>-dss-<on|off>-*.csv`. The names are for people; the report tells the files apart by their header row.
 8. Runs, in order:
    - 1 m, quiet, DSS off: full sweep
    - 1 m, quiet, DSS on: full sweep
@@ -87,16 +87,17 @@ What to expect on the phone:
 - The decoder whose DSS mode doesn't match the sender's turns each frame into scrambled bytes. The page counts these as "scrambled copies (expected, ignored)".
 - Only lines under "Corrupted decodes" indicate real damage.
 
-### Results
+### Results and decision
 
-One row per setting, copied from the phone's summary CSV. **Effective B/s** = frame bytes × success ÷ (airtime + gap).
+`pnpm spike:report` writes this part. It reads every CSV in `docs/bench/`:
+- the phone's summary CSVs give what was heard;
+- the laptop's sent CSVs add back, at 0%, the settings the phone heard nothing of, which its summary leaves out.
 
-| date | distance | room | protocol | DSS | bytes | vol | success | effective B/s |
-|---|---|---|---|---|---|---|---|---|
+It counts byte-exact frames only, pools repeated runs of one setting at the same distance and room, and applies the rule (SPEC §11): the best effective B/s among random-payload settings at 1 m in the quiet room, with at least 95% success over at least 20 frames. **Effective B/s** = frame bytes × success ÷ (airtime + gap). Gate A passes if the winner reaches 8 B/s. The background-talk runs only cover the two best settings, so they are listed but not used to choose. The script exits 0 on a pass and 2 on a fail, and `--dry-run` prints without writing.
 
-### Decision
-
-The rule (SPEC §11): choose the setting with the best effective B/s among those at 95% or better success at 1 m. Gate A passes if that setting reaches at least 8 B/s effective.
+<!-- spike:report:start -->
+Not run yet: no over-the-air CSVs in `docs/bench/`.
+<!-- spike:report:end -->
 
 ## 4. Facts that shaped the code (A11)
 
@@ -113,8 +114,8 @@ Found while building the spike, Dec 11–12, in Node and headless Chromium:
 
 | check | command | result (Dec 12) |
 |---|---|---|
-| Unit tests: spike 33 (frame format, CRC-8, statistics, WAV writer, ggwave at 48 and 44.1 kHz), library 15, server 35 (tools, prompt, validation, model call over HTTP), benchmark scoring 9 | `pnpm test` | 92 passed |
-| Chromium with a fake microphone: self-test, receive of a recorded sweep (plain and DSS), send | `pnpm test:e2e` | 3 passed |
+| Unit tests: spike 70 (frame format, CRC-8, statistics, WAV writer, ggwave in both bands at 48 and 44.1 kHz, the Gate A report), library 15, server 35 (tools, prompt, validation, model call over HTTP), benchmark scoring 9 | `pnpm test` | 129 passed |
+| Chromium with a fake microphone: self-test of all 48 protocol × DSS × size rows, receive of a recorded sweep (plain and DSS), send, ultrasound band selector and send | `pnpm test:e2e` | 4 passed |
 | Type check (strict) | `pnpm typecheck` | clean |
 | Production build | `pnpm spike:build` | builds to `dist/audio-spike/`, with the AudioWorklet as a separate file |
 
