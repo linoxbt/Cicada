@@ -75,10 +75,26 @@ The four `CICADA_*` lines of `.env` (protocol, DSS, volume, frame size) set the 
 pnpm gate:c          # Gate C in the simulated room: first screen at 1 m, plus other conditions (about 4 min)
 ```
 
+## The whole demo, offline (Phase 6)
+
+`docs/DEMO.md` is the demo script and its rehearsal steps: installing the phone app while online, the script itself, and what to do when a step fails. The phone runs as an installed app, so it opens in airplane mode with its screen, typed values and session:
+
+```sh
+CICADA_HTTP=1 pnpm receiver:preview   # the phone app's production build, with its service worker, on port 4174
+```
+
+The phone sends taps and tool calls back over sound: Register runs `register_household` on the laptop and the household number comes back; read-only queries are cached on the phone and re-runs wait 2 s. The console's **Reset** restarts the demo data, and **Lose statement** drops one card on purpose, for rehearsing the covered-microphone moment.
+
+Without devices, the whole demo runs in the simulated room:
+
+```sh
+pnpm gate:d          # Gate D: first screen, Register, the clinics patch and query, the children patch with the mic covered (about 1.5 min)
+```
+
 ## Checks
 
 ```sh
 pnpm typecheck
 pnpm test           # unit tests: spike, simulator, library, server, protocol, corpus and dictionary
-pnpm test:e2e       # Chromium: the spike and the phone with a fake microphone; Gate B (console and phone in two tabs), the byte HUDs against pnpm bench, and a phone reload
+pnpm test:e2e       # Chromium: the spike and the phone with a fake microphone; Gate B and Gate D (console and phone in two tabs), integration tests 2 and 3, the byte HUDs against pnpm bench, a phone reload, and the phone app offline
 ```

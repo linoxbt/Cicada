@@ -254,10 +254,22 @@ Already built in Phase 3: NACK and selective retransmit, the lost-END rule, HELL
 **Exit, Gate D.** `docs/DEMO.md` runs end to end once. If it fails on Dec 17: cut patches, and keep form, submit and NACK recovery.
 
 **Owner**
-- Decision, the demo's dropout moment (A10). Default: "Add a field for children under five" (a 3-statement patch), instead of "Change the title to Ward 5".
-- Install the receiver PWA on the phone while online, switch to airplane mode, and run `docs/DEMO.md` once.
+- Decision, the demo's dropout moment (A10). Default: "Add a field for children under five" (a 3-statement patch), instead of "Change the title to Ward 5". Built with the default.
+- Decision, every retransmission sounds different (A16): statements and tool calls switch encoding, control frames carry a copy number in `seq`. The frame layout is unchanged. Default: keep it. Without it, the simulated Gate D failed 4 of 8 trials.
+- Install the receiver app on the phone while online, switch to airplane mode, and run `docs/DEMO.md` once. With the default hosting (the laptop, self-signed HTTPS), Chrome installs the app only with one flag or over a USB cable; `docs/DEMO.md` gives both. Phase 7's hosting alternative avoids this.
 
-Already built in Phase 3: ACTION frames from `onAction`, the RPC tool provider with call ids and retries, holding outgoing frames while a message arrives, sender-side tool execution with `callKey` deduplication and `RPC_RESULT`, and edit-mode patches merged on both sides (Gate B's second test). Still to do here: the 2 s debounce, result trimming, the PWA with persistence, and integration tests 2 and 3.
+**Status (Dec 12): done, except the over-the-air run.**
+- **Already built in Phase 3:** ACTION frames, the RPC tool provider with call ids and retries, holding outgoing frames while a message arrives, sender-side tool execution with `callKey` deduplication, and patches merged on both sides.
+- **Phone tool calls:** read-only tools are cached by name and arguments and share a call in flight; the first call goes at once, re-runs wait 2 s and only the latest arguments are sent; mutations are never cached or delayed, and clear the cache when they succeed (`packages/link/src/phone.ts`).
+- **Result trimming:** every tool result is cut to its output schema's fields, at most 5 rows, numbers to 1 decimal, before it goes on the air (`trimToolResult`). The per-tool field list is the output schema.
+- **`@OpenUrl`** shows "Link saved for later" and sends nothing.
+- **Offline app (M11):** `vite-plugin-pwa` precaches the whole phone build (about 3.5 MB, ggwave included); it is installable, and with the Phase 5 persistence it reopens in airplane mode with the screen, the typed values and the session. A browser test loads it offline (`apps/receiver/e2e/offline.spec.ts`).
+- **Integration test 2** (patch keeps typed values) and **integration test 3** (Register creates exactly one household with 30% of frames lost and half duplicated) pass in the browser.
+- **Gate D, in the browser:** the whole of `docs/DEMO.md` over the simulated channel, including the mic-cover moment (the console's **Lose statement** control), passes.
+- **Gate D, simulated room:** `pnpm gate:d` runs the whole demo as sound. 8 of 8 trials pass at 1 m quiet, and 3 of 3 with people talking; about 116 s on the air. Report in `docs/bench-sim/gate-d.md`.
+- **A16:** the simulated room showed identical copies failing identically (see the Owner decision above). Gate C was re-run with it.
+- **The console's Reset** also restarts the demo data, so every rehearsal registers H-0042.
+- **Sender fix found by integration 3:** a NACK heard twice cost a whole extra resend round, and resends already queued kept playing after the phone's ACK, holding up the phone's tool call until it timed out (7–12 in 100 under the test's conditions). Now a duplicate NACK is answered once and an ACK cancels the message's resends: 100 in 100 (`docs/BENCHMARKS.md` §11).
 
 ## Phase 7: Hardening and submission
 

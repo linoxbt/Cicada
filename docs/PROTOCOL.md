@@ -13,7 +13,7 @@ Every transmission is one frame: a 5-byte header, a payload, then a 1-byte CRC. 
 | 0 | 4–0 | `type` | see below |
 | 1 | | `session` | random, non-zero, chosen by the sender |
 | 2 | | `msgId` | message number (see Sessions) |
-| 3 | | `seq` | statement index for STMT, call id for RPC frames, otherwise 0 |
+| 3 | | `seq` | statement index for STMT, call id for RPC frames; on other types a copy number, 0 on the first copy (A16), which receivers ignore |
 | 4 | 7 | `patch` | 1 on every frame of an edit-mode patch |
 | 4 | 6–5 | `codec` | 0 raw, 1 codec A, 2 codec B (not built), 3 invalid |
 | 4 | 4 | `last` | 1 on the final fragment |
@@ -48,7 +48,7 @@ The CRC catches every single-bit error (tested over random frames). It lets abou
 
 A payload larger than `frameMax − 6` is split into chunks of exactly that size. Each chunk has the same header, with `frag` 0, 1, … and `last` on the final one. More than 16 fragments is error 0x04 ("statement too large"). An empty payload is one empty frame.
 
-`FragmentBuffer` reassembles one `(session, dir, type, msgId, seq)` in any arrival order. It ignores duplicates and returns the payload exactly once, as soon as every fragment up to `last` is present. A fragment that contradicts the known `last` restarts collection from that fragment.
+`FragmentBuffer` reassembles one `(session, dir, type, msgId, seq)` in any arrival order. It ignores duplicates and returns the payload exactly once, as soon as every fragment up to `last` is present. A fragment that contradicts the known `last`, or arrives in the other encoding (A16), restarts collection from that fragment.
 
 ### Control payloads
 
@@ -151,9 +151,15 @@ Any in-session receiver frame (an ACK, a NACK, an RPC_CALL) also marks the sende
 | no ACK or NACK within 6 s after END | END probes: probe *n* sends END *n* times, at most 3 probes |
 | not synced (HELLO_ACK never seen) | wait 8.4 s (the receiver's longest silence: 8 s stall + 1.5 s idle + 0.9 s backoff + 4 s, minus the 6 s window), then resend HELLO, every statement and END; at most 3 times |
 | a repeated END for a finished message | the receiver ACKs it again |
+| ACK for a message | resends still queued for it are dropped, and one in progress stops after its current frame |
+| the same NACK copy heard twice (same `seq` copy number and bitmap) | answered once |
 | a repeated RPC_CALL | the cached RPC_RESULT, never a second run |
 
 **Return path.** ACTION and RPC_CALL are retried 3 times, 5 s apart, until the ACK (or RPC_RESULT) arrives. A tool call fails after 45 s, and OpenUI shows the tool error. The ACTION payload is `{t, m, c, f}`: `t` is `"c"` for `@ToAssistant`, otherwise the action type; empty fields are left out, and so is every form field still at the value its `$variable` declares (the laptop holds the program, so it restores them). `open_url` never leaves the phone. Both the receiver app and the console's loopback phone build these bytes with `packages/link/src/phone.ts`.
+
+**Every copy sounds different (A16).** In one room the same bytes make the same sound, and the room's echoes and dead spots treat it the same way each time: a frame that failed once tends to fail on every identical copy. The simulated Gate D found tool-call exchanges, and once an END (16 copies), lost on every copy while the frames around them got through. So no retransmission repeats the previous copy's bytes:
+- **Statements, RPC_CALL and RPC_RESULT** alternate between their two encodings, codec A and raw, but only when the other encoding needs no extra fragment (each extra frame is one more chance to lose the lot). The first transmission is always the smaller one. A receiver that holds fragments in one encoding and gets a fragment in the other starts that payload over (`FragmentBuffer`).
+- **Control frames** (HELLO, HELLO_ACK, END, ACK, NACK, ERROR) carry a copy number in `seq`: 0 on the first copy of that frame, then 1, 2, … (mod 256), counted per session, type and message. `seq` is "otherwise 0" for these types and neither engine reads it, so the layout does not change.
 
 Measured on simulated air (200 seeded runs per loss rate, 20% reorder, 10% duplication) in [BENCHMARKS.md §7](BENCHMARKS.md#7-link-recovery-phase-3-m7).
 
@@ -179,5 +185,6 @@ Measured on simulated air (200 seeded runs per loss rate, 20% reorder, 10% dupli
 | Retransmit store and NACK handling live in `apps/sender`; reassembly and timers in `apps/receiver` | both engines in `packages/link` | One implementation for the apps, the property tests and the benchmark. |
 | "After 3 NACK rounds, stop asking" (§12) | 3 *answered* rounds, plus up to 5 unanswered NACKs; resends repeat statements more on later rounds | The first version, which counted every NACK and resent each statement once, recovered fully in only 23% of 30%-loss runs (A13). |
 | Program hash with WebCrypto | a synchronous SHA-256 in `sha256.ts` | An async digest never resolved under the virtual clock; both give the same bytes (tested). |
+| Retransmissions repeat the frame (§12) | every copy differs: the other encoding, or a copy number in `seq` for control frames | Identical copies fail identically in a given room (A16). |
 | Busy: "below the threshold for 1.5 seconds means idle" (§11) | the transport drops busy 250 ms after the last loud chunk; the link then waits 1.5 s of quiet before replying | One idle rule, in the link, for every transport. The loopback and broadcast transports report busy the same way. |
 | RMS above "a threshold" | the band level against an adaptive noise floor (3.2 times the quietest smoothed level of the last 15 s) | A fixed threshold is wrong in some room. Measuring only the protocol's band ignores rumble and most voice energy. |

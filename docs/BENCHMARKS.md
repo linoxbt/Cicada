@@ -575,6 +575,9 @@ Found while building the spike, Dec 11–12, in Node and headless Chromium:
 | Gate C, simulated, with a covered-microphone row: 10 conditions, 37 trials (§9) | `pnpm gate:c` | passed; covered statement lost and recovered in 3 of 3 |
 | Both HUDs against `docs/bench-bytes.json` (M10), and a reload that keeps screen, form and session | `pnpm test:e2e` | 8 passed (with the spike, Gate B and phone-sound tests) |
 | Byte report: demo screens and corpus, four measures (§10) | `pnpm bench` | writes `docs/bench-bytes.md` and `.json` |
+| Unit and property tests, all packages (Dec 12, end of Phase 6): adds the phone's tool cache and 2 s debounce, result trimming, demo-data reset, both encodings and the fragment reset (A16), a room that loses one exact sound every time, and a NACK heard twice or arriving after the ACK | `pnpm test` | 379 passed |
+| Gate D, simulated: the whole demo as sound, 8 trials at 1 m quiet and 3 with people talking (§11) | `pnpm gate:d` | passed, 8 of 8; about 1.5 min on 4 cores |
+| Gate C re-run with A16 (§9) | `pnpm gate:c` | passed; worst recovery times shorter |
 
 ## 6. Model choice (Phase 1, M2)
 
@@ -655,7 +658,7 @@ Part of the gap is fixed cost: 16 transmissions (HELLO, 14 statements, END) × (
 
 The first test once missed the "Waiting for" status while sampling once a second; the page now records every status change itself.
 
-## 9. Gate C, simulated (Phases 4 and 5)
+## 9. Gate C, simulated (Phases 4 to 6)
 
 `pnpm gate:c` sends the reference first screen (14 statements) from a simulated laptop to a simulated phone in one room. Both run the real link engines and `AudioTransport` on `SharedAir`, on the virtual clock. Each device hears the other through its speaker, the room's reverberation, the distance and its microphone, hears itself from 15 cm, and hears the room's noise; the two clocks run 40 ppm apart (100 ppm for the weak devices). The phone answers over the same air, so busy detection and turn-taking are part of every trial.
 
@@ -667,20 +670,20 @@ A statement frame counts as first-pass when the phone decodes it before the lapt
 
 | Condition | Room RT60 | Noise | Devices | Phone rate | Trials | First-pass frames | Worst trial | Complete | NACK rounds | Screen complete, median (max) | ACK heard, median | Phone false busy per trial |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 1m-quiet (gate) | 0.5 s | quiet (35 dB SPL) | typical laptop and phone | 48 kHz | 10 | 99.3% | 92.9% | 10/10 | 1 | 55.6 s (65.1 s) | 58.7 s | 0.0 s |
+| 1m-quiet (gate) | 0.5 s | quiet (35 dB SPL) | typical laptop and phone | 48 kHz | 10 | 99.3% | 92.9% | 10/10 | 1 | 55.6 s (65.2 s) | 58.7 s | 0.0 s |
 | 0.5m-quiet | 0.5 s | quiet (35 dB SPL) | typical laptop and phone | 48 kHz | 3 | 100.0% | 100.0% | 3/3 | 0 | 55.6 s (55.7 s) | 58.7 s | 0.0 s |
 | 2m-quiet | 0.5 s | quiet (35 dB SPL) | typical laptop and phone | 48 kHz | 3 | 100.0% | 100.0% | 3/3 | 0 | 55.6 s (55.7 s) | 58.7 s | 0.0 s |
-| 1m-talk | 0.5 s | talk (55 dB SPL) | typical laptop and phone | 48 kHz | 3 | 97.6% | 92.9% | 3/3 | 1 | 55.3 s (104.8 s) | 58.6 s | 0.0 s |
-| 1m-weak | 0.5 s | quiet (35 dB SPL) | weak laptop speaker and phone mic | 48 kHz | 3 | 97.6% | 92.9% | 3/3 | 1 | 55.3 s (118.7 s) | 58.4 s | 0.0 s |
-| 1m-44k | 0.5 s | quiet (35 dB SPL) | typical laptop and phone | 44.1 kHz | 3 | 97.6% | 92.9% | 3/3 | 1 | 55.3 s (65.3 s) | 58.3 s | 0.0 s |
+| 1m-talk | 0.5 s | talk (55 dB SPL) | typical laptop and phone | 48 kHz | 3 | 97.6% | 92.9% | 3/3 | 1 | 55.3 s (66.3 s) | 58.6 s | 0.0 s |
+| 1m-weak | 0.5 s | quiet (35 dB SPL) | weak laptop speaker and phone mic | 48 kHz | 3 | 97.6% | 92.9% | 3/3 | 1 | 55.3 s (66.3 s) | 58.4 s | 0.0 s |
+| 1m-44k | 0.5 s | quiet (35 dB SPL) | typical laptop and phone | 44.1 kHz | 3 | 97.6% | 92.9% | 3/3 | 1 | 55.3 s (67.1 s) | 58.3 s | 0.0 s |
 | 1m-dry | 0.3 s | quiet (35 dB SPL) | typical laptop and phone | 48 kHz | 3 | 100.0% | 100.0% | 3/3 | 0 | 55.3 s (55.4 s) | 58.3 s | 0.0 s |
 | 1m-live | 0.8 s | quiet (35 dB SPL) | typical laptop and phone | 48 kHz | 3 | 11.9% | 7.1% | 0/3 | 0 | — s (— s) | — s | 0.0 s |
-| 1m-live, ULTRASOUND_NORMAL | 0.8 s | quiet (35 dB SPL) | typical laptop and phone | 48 kHz | 3 | 97.6% | 92.9% | 3/3 | 1 | 75.2 s (117.0 s) | 79.3 s | 0.0 s |
+| 1m-live, ULTRASOUND_NORMAL | 0.8 s | quiet (35 dB SPL) | typical laptop and phone | 48 kHz | 3 | 97.6% | 92.9% | 3/3 | 1 | 75.2 s (87.8 s) | 79.3 s | 0.0 s |
 | 1m-quiet, mic covered | 0.5 s | quiet (35 dB SPL) | typical laptop and phone | 48 kHz | 3 | 92.9% | 92.9% | 3/3 | 3 | 65.0 s (65.3 s) | 66.2 s | 0.0 s |
 
 Reading the results:
-- **Every condition except the live room completes,** at 0.5 m, 1 m and 2 m, with people talking, with weak devices and with a phone at 44.1 kHz. A single lost frame costs one NACK round: 10 s when the NACK is heard quickly, up to about a minute when talking or a weak speaker delays the turn.
-- **The live room (RT60 0.8 s) fails on AUDIBLE_FAST:** the phone never decodes HELLO, so it never has a session. ULTRASOUND_NORMAL completes all three trials there. This is the fallback in Phase 4's Owner decision.
+- **Every condition except the live room completes,** at 0.5 m, 1 m and 2 m, with people talking, with weak devices and with a phone at 44.1 kHz. A single lost frame costs one NACK round, about 10 s. Before A16 (Phase 6), the resend repeated the lost frame's bytes and often failed the same way, so a lost frame could cost up to a minute with people talking or a weak speaker; re-run with A16, the slowest of these trials took 67 s instead of 119 s.
+- **The live room (RT60 0.8 s) fails on AUDIBLE_FAST:** the phone never decodes HELLO, so it never has a session. Numbering HELLO's copies (A16) does not change this: the phone decodes 1 to 3 of 14 statements, so the reverberation smears this protocol whatever its bytes. ULTRASOUND_NORMAL completes all three trials there. This is the fallback in Phase 4's Owner decision.
 - **No false busy on the phone.** Its microphone never reported busy while neither device was playing, so its replies never waited on a phantom.
 - **Mic covered (Phase 5's exit).** In the last row, the phone's microphone is covered for one statement, the laptop's 5th transmission: a finger takes about 40 dB off the room's sound, but not the microphone's own hiss. Every trial lost that statement and recovered it through one NACK round, about 10 s later than an uncovered run. The first version of the cover scaled the hiss too; since ggwave does not care about level, nothing was lost.
 - **This is a model, not the air.** The room, the devices and the noise are calibrated estimates (§3b). The run on real devices (`docs/GATE_C.md`) is still needed, and its result replaces this one.
@@ -711,3 +714,37 @@ Reading the results:
 - **An earlier build flattered JSON.** Training the C1 dictionary on every program's screen, patches included, put the first screen into the dictionary three times, and the "deflated" first screen came out at 327 B. The C1 dictionary now uses full screens only (A15).
 - **M10:** the Gate B browser test reads both HUDs after the first screen and after the clinics patch, and checks them against this report: equal on both screens.
 
+
+## 11. Gate D, simulated (Phase 6)
+
+`pnpm gate:d` runs the whole of `docs/DEMO.md` in the simulated room of §9, as sound, with the real link engines, the phone's tool provider and the server's tools behind the call-key cache. The steps: the first screen; Register (`register_household` on the return path); the clinic tap (ACTION); the clinics patch, then its `list_clinics` query; and the children-under-five patch, with the phone's microphone covered for every transmission of `fCh`'s first pass. A trial passes when every step finishes, the phone's screen is exactly the three messages merged in the order they were sent, the server recorded exactly one household, and `fCh` was lost under the cover and came back through NACK. Gate D passes when every 1 m quiet trial passes. The report is `docs/bench-sim/gate-d.md` (and `.json`).
+
+**Gate D (simulated): PASS.** At 1m-quiet, 8 of 8 trials ran the whole demo: the phone's screen was exactly the three messages merged, the server recorded exactly one household, and fCh was lost under the covered microphone and came back through NACK.
+
+| Condition | Noise | Trials | Pass | Demo on air, median (max) | Households | Tool runs | NACK rounds, median | Laptop bytes, median | Phone bytes, median |
+|---|---|---|---|---|---|---|---|---|---|
+| 1m-quiet (gate) | quiet (35 dB SPL) | 8 | 8/8 | 115.8 s (191.1 s) | 1 | 2 | 1.0 | 944.0 | 105.0 |
+| 1m-talk | talk (55 dB SPL) | 3 | 3/3 | 132.7 s (170.7 s) | 1 | 2 | 1.0 | 980.0 | 112.0 |
+
+Each step's time on the air, median (max) in seconds:
+
+| Step | 1m-quiet | 1m-talk |
+|---|---|---|
+| First screen | 58.7 (84.9) | 58.7 (67.2) |
+| Register → household number | 5.9 (20.1) | 6.0 (19.9) |
+| Clinic tap heard | 5.2 (5.4) | 5.2 (5.3) |
+| Clinics patch | 16.3 (33.1) | 16.0 (16.2) |
+| list_clinics rows | 5.5 (14.1) | 5.5 (14.1) |
+| Children patch (fCh covered) | 24.2 (33.6) | 41.2 (48.1) |
+
+Trials that did not pass:
+
+- none
+
+Reading the results:
+- **The demo takes about 2 minutes on the air,** half of it the first screen. Register answers in about 6 s, and the clinic tap reaches the laptop in about 5 s. A lost tool call or answer costs one retry, 5 s later: the register and query maxima of about 20 s and 14 s are those retries.
+- **The covered microphone always loses `fCh`, and one NACK round brings it back.** With people talking, the NACK round takes longer (41 s for the patch instead of 24 s), because the phone waits for quiet before it answers.
+- **One household in every trial,** although the phone retried tool calls: the server's call-key cache answered the retries without running the tool again.
+- **Identical copies fail identically (A16).** Before A16, 4 of 8 trials stopped: a tool call or its answer, sent again byte for byte, failed every time, in a room where the frames around it got through. After the encoding switch, one trial in eight still stopped: the phone missed all 16 copies of one END frame. With a copy number in END's `seq`, the second copy got through. In a fixed room, a frame's sound meets the same echoes and dead spots every time, so repeating it changes nothing; changing its bytes does. Real rooms have standing waves too, so this is expected over the air as well.
+- **Register with frames lost and duplicated (integration 3) found a sender bug.** When the laptop heard a NACK twice, it ran a whole extra resend round, and it kept running resend rounds already queued after the phone's ACK. Meanwhile the phone's tool call waited for a quiet channel, and its 45 s timeout ran out. Measured on the link alone (the phone loses 30% of what it hears, the laptop hears half of all frames twice, Register right after the first screen is ACKed, 100 seeds): 93 of 100 calls succeeded before A16 and 88 of 100 with it, median 15–17 s. With the fix (a NACK copy heard twice is answered once, since A16's copy number tells a repeat from an echo, and an ACK cancels the message's resends), 100 of 100, median 4.0 s. The browser test had passed once before by luck.
+- **This is a model, not the air.** The run on real devices (`docs/DEMO.md`) is still needed.
