@@ -2,6 +2,10 @@
 
 This file splits [SPEC.md](SPEC.md) into eight phases, 0 to 7. They follow the build plan in SPEC §17 and the rules in §20. Each phase ends at a gate: the next phase starts only after the gate passes, or after the owner decides what to do about a failure. Gates A and C are hard stops: if either fails, stop and ask (§20 rule 13).
 
+**Owner tasks.** Every task that needs the owner sits inside its phase, under "Owner". The agent does not ask for these in chat. Hands-on tasks (accounts, devices, recordings) are done by the owner when the phase reaches them. Every decision has a **default**: the agent builds the default unless the owner writes otherwise, so no phase waits on an answer.
+
+**Secrets.** API keys are never pasted in chat or committed. When a script first needs a key, the agent opens the environment's secure credential form for that host, and the key stays server-side (SPEC §20).
+
 | Phase | Name | Calendar | Milestones | Gate |
 |---|---|---|---|---|
 | 0 | Audio spike | Dec 12 | M1 (measurement) | **A** |
@@ -36,7 +40,11 @@ This file splits [SPEC.md](SPEC.md) into eight phases, 0 to 7. They follow the b
 
 **Status (Dec 12).** Everything that runs without air is built and passing: 33 unit tests, 3 Chromium fake-mic tests, and the no-air benchmark. The over-the-air sweep is waiting on the owner (procedure in `docs/BENCHMARKS.md`).
 
-**Who runs what.** The coding agent builds and tests everything that runs without air. The owner runs the physical sweep with a laptop and an Android phone, because a cloud container has no speaker or microphone.
+**Owner**
+- Run the over-the-air sweep with a laptop and an Android phone (a cloud container has no speaker or microphone). The procedure is in `docs/BENCHMARKS.md` §3. Commit the CSVs to `docs/bench/`, or hand them to the agent.
+- Decision, hosting for the spike page. Default: the laptop serves it with `pnpm spike`. Alternative: the agent deploys `dist/audio-spike/` to a public Netlify URL.
+
+**Parallel work.** Phase 1 doesn't touch audio, so it runs while the sweep is pending, as SPEC §17 plans for Dec 12. Phase 2 needs `FRAME_MAX` from Gate A before its frame limits are frozen.
 
 ## Phase 1: Workspace, library and model choice
 
@@ -45,13 +53,22 @@ This file splits [SPEC.md](SPEC.md) into eight phases, 0 to 7. They follow the b
 **Spec:** §5, §6, §7, §14 (prompts and tools), §16 M2.
 
 **Deliverables**
-- pnpm workspace with `apps/{server,sender,receiver}` and `packages/{library,protocol,transport,transport-audio,bench}` as empty, buildable packages. Shared strict `tsconfig`, vitest, `.env.example`, `pnpm gen`, `pnpm test`.
+- pnpm workspace (`pnpm-workspace.yaml`, shared strict `tsconfig.base.json`, one vitest run across all packages). Each app and package is created in the phase that fills it, so no empty placeholder packages exist (§20). Phase 1 creates `packages/library` and `apps/server`.
 - `packages/library`: `cicadaLibrary`, the trimmed `openuiLibrary` (A4), and `promptOptions` with the two examples as `toolExamples`. Also the library hash (version plus SHA-256 of the JSON Schema).
 - `pnpm gen`: `openui generate` writes `generated/system-prompt.txt` and `.spec.json`.
-- `TOOL_SPECS` for the four tools (A3). Tool implementations and seed data live in `apps/server/src/tools.ts` and `store.ts`, with Zod validation and the H-0042 counter.
-- `scripts/bench-models.ts`: runs the 10 prompts against three Nebius candidates and records parse errors (non-warning) and output tokens. Needs `NEBIUS_API_KEY`.
+- The four tool contracts (A3) live in `packages/library/src/tools.ts`: Zod input and output schemas, descriptions, annotations and `TOOL_SPECS`. They import only Zod, so the server reads them without loading React. Tool implementations and seed data live in `apps/server/src/tools.ts` and `store.ts`, with Zod validation of untrusted input and the counter that starts at 41 so the demo shows `H-0042`.
+- `scripts/bench-models.ts`: lists `GET /v1/models`, then runs the 10 prompts against three Nebius candidates and records non-warning parse errors and output tokens.
+  - A screening pass runs 3 tries per prompt per model.
+  - An acceptance pass runs 10 tries per prompt on the winner (M2).
+  - The scoring logic is unit-tested without the network.
 
-**Exit.** The library parses Examples 1 and 2 with zero errors in a test, and the prompt regenerates deterministically. The model is chosen and recorded in `docs/BENCHMARKS.md` (M2's acceptance: at least 9/10 clean parses per prompt).
+**Exit.** The library parses Examples 1 and 2 and the children-under-five patch with zero errors in a test, and the committed prompt matches a fresh generation. The model is chosen and recorded in `docs/BENCHMARKS.md` (M2's acceptance: at least 9/10 clean parses per prompt).
+
+**Owner**
+- Create a Nebius Token Factory account and claim the hackathon credits (link on the Burn The Chat page). The key is entered in the secure credential form the agent opens when `bench-models` first runs; the run waits for it.
+- Register on Burn The Chat and save the build.
+- Ask the eligibility and rules-panel questions on the OpenUI Discord, and record the answers in `docs/NOTES.md` or tell the agent.
+- Write the Tell brief, one paragraph covering what it is and its demo, before the end of Dec 13. Gate A falls back to it.
 
 ## Phase 2: Protocol package
 
@@ -69,6 +86,10 @@ This file splits [SPEC.md](SPEC.md) into eight phases, 0 to 7. They follow the b
 - `docs/PROTOCOL.md` written alongside the code, with byte-level examples of one STMT and one NACK frame.
 
 **Exit.** Every §16 unit-test area passes. Codec A is smaller than minified raw on the held-out set on average (M5).
+
+**Owner**
+- Decision, session and message-id rules (A5). Default: built exactly as SPEC A5 states.
+- Decision, `FRAME_MAX`. Default: taken from the Gate A results. If Gate A is still pending, 60 B (BENCHMARKS §2) is used until the results arrive.
 
 ## Phase 3: Server, sender and receiver over loopback
 
@@ -88,6 +109,9 @@ This file splits [SPEC.md](SPEC.md) into eight phases, 0 to 7. They follow the b
 
 **Exit, Gate B.** A full program renders progressively across two browser tabs with 30% simulated loss and recovers through NACK. Property tests show full recovery in 95% or more of 30%-loss runs (M7).
 
+**Owner**
+- None new. The server uses the Nebius key from Phase 1. Without it, `DEMO_REPLAY` keeps the apps runnable.
+
 ## Phase 4: Audio transport
 
 **Goal.** Swap loopback for sound in both apps.
@@ -104,6 +128,9 @@ This file splits [SPEC.md](SPEC.md) into eight phases, 0 to 7. They follow the b
 
 **Exit, Gate C (hard).** A full first screen over the air at 1 m with 90% or more first-pass frames. If it fails, stop and switch to Tell.
 
+**Owner**
+- Run Gate C on the laptop and phone: one full first screen at 1 m. The agent supplies a checklist and the logs to send back.
+
 ## Phase 5: Recovery, sessions and byte HUD
 
 **Goal.** Make the link self-healing and the bytes measurable.
@@ -118,6 +145,9 @@ This file splits [SPEC.md](SPEC.md) into eight phases, 0 to 7. They follow the b
 - **Dictionary v1 frozen.**
 
 **Exit.** NACK recovery works over the air after covering the mic. HUD numbers match `pnpm bench` for the same screens (M10).
+
+**Owner**
+- Run the mic-cover test on the devices: cover the phone's mic during one statement, and confirm the NACK brings it back.
 
 ## Phase 6: Return path, patches and offline PWA
 
@@ -135,6 +165,10 @@ This file splits [SPEC.md](SPEC.md) into eight phases, 0 to 7. They follow the b
 
 **Exit, Gate D.** `docs/DEMO.md` runs end to end once. If it fails on Dec 17: cut patches, and keep form, submit and NACK recovery.
 
+**Owner**
+- Decision, the demo's dropout moment (A10). Default: "Add a field for children under five" (a 3-statement patch), instead of "Change the title to Ward 5".
+- Install the receiver PWA on the phone while online, switch to airplane mode, and run `docs/DEMO.md` once.
+
 ## Phase 7: Hardening and submission
 
 **Goal.** Make the demo repeatable and ship the entry.
@@ -144,7 +178,12 @@ This file splits [SPEC.md](SPEC.md) into eight phases, 0 to 7. They follow the b
 **Deliverables**
 - Screen polish (visual identity), replay files recorded from real Nebius runs, the held-out benchmark and the physical test matrix in `BENCHMARKS.md`.
 - README (outline in §18, including "Spec deviations"), `PROTOCOL.md`, `DEMO.md`.
-- Owner tasks: the 1-minute and 2-minute videos, the X post and the Burn The Chat submission.
-- Stretch S1 (codec B) only if Gate D passed by Dec 18 noon and the owner approves.
+- Stretch S1 (codec B) only if Gate D passed by Dec 18 noon (see Owner).
 
 **Exit.** Five consecutive full demo runs with no restart and no crash. Submission accepted; post live.
+
+**Owner**
+- Run the physical test matrix (SPEC §16) and the rehearsals on the devices.
+- Record the 1-minute and 2-minute videos, publish the X post, and submit on Burn The Chat.
+- Decision, hosting. Default: sender and receiver are served from the laptop over HTTPS. Alternative: the agent deploys them to Netlify or Vercel.
+- Decision, stretch S1. Default: skip it.
