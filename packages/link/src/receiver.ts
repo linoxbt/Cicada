@@ -1,0 +1,606 @@
+// The receiver's link engine (phone). SPEC §9 Rules, §11 Scheduling, §12, §13, A5.
+//
+// Inbound: HELLO adopts the session; STMT fragments are reassembled per seq and decoded;
+// END starts the completion decision, which is made only when the reply is actually about
+// to be transmitted (after the channel has been quiet for 1.5 s), so frames that arrive late
+// still count. A message with gaps is NACKed, at most 3 rounds, then completed with what
+// arrived. A round counts once the sender answers it: a resent statement it asked for arrives
+// (or END, for an empty "resend END" NACK). A NACK that got no answer was lost, and asking
+// again does not use up a round, up to 5 unanswered NACKs in a row. A stalled message (no frame for 8 s) asks
+// again: an empty NACK when END never came, the bitmap otherwise.
+//
+// Outbound: protocol replies (HELLO_ACK, ACK, NACK, ERROR) and return traffic (ACTION,
+// RPC_CALL) wait in one queue. Nothing is sent while the channel is busy or has been quiet
+// for less than 1.5 s, and return traffic also waits while an inbound message is incomplete
+// and less than 8 s old.
+
+import {
+  type End,
+  ErrorCode,
+  FragmentBuffer,
+  type Frame,
+  FrameType,
+  type Hello,
+  RECEIVER_DIR,
+  CallIdAllocator,
+  MsgIdCounter,
+  ReceiverSession,
+  decodeA,
+  decodeEnd,
+  decodeError,
+  decodeFrame,
+  decodeJson,
+  encodeError,
+  encodeFrame,
+  encodeHelloAck,
+  encodeJson,
+  encodeNack,
+  fragmentFrames,
+  frame,
+  hash4Equal,
+  maxPayload,
+  programHashSync,
+} from "@cicada/protocol";
+import { type Clock, type TimerHandle, type Transport, realClock, sleep } from "@cicada/transport";
+import { Emitter } from "./emitter";
+import { DEFAULT_TIMING, type LinkTiming } from "./timing";
+import { ChannelWatch, Signal } from "./waiters";
+
+export type FrameDirection = "in" | "out";
+
+export interface ReceiverEvents extends Record<string, unknown> {
+  /** Every valid frame heard (including our own echo) and every frame sent. */
+  frame: { direction: FrameDirection; frame: Frame; bytes: number; at: number };
+  /** A frame that failed CRC, version, length, codec or type checks. */
+  rejected: { bytes: number; at: number };
+  /** HELLO adopted a session. `reset`: it replaced another one ("New session"). */
+  session: { session: number; reset: boolean };
+  /** A statement was reassembled and decoded. Emitted once per (msgId, seq). */
+  statement: { msgId: number; seq: number; text: string; patch: boolean };
+  /** Receiving progress; `count` is null until END arrives. */
+  progress: { msgId: number; received: number; count: number | null };
+  /** A NACK round was sent. */
+  nack: { msgId: number; missing: number[]; round: number };
+  /** The message is done. `missing` lists statements that never arrived (unknown count: null). */
+  complete: { msgId: number; patch: boolean; missing: number[] | null; rounds: number; bytes: number; ms: number };
+  /** Program hash check after a gap-free completion. */
+  verified: { msgId: number; ok: boolean };
+  /** An ERROR from the sender, or a local protocol problem. */
+  error: { code: number; text: string; source: "remote" | "local" };
+  /** True while this side is transmitting; `bytes` is the size of the burst. */
+  sending: { active: boolean; bytes: number };
+}
+
+export interface ReceiverLinkOptions {
+  transport: Transport;
+  /** What this build can decode, compared with HELLO. */
+  identity: Pick<Hello, "libHash" | "dictId" | "dictHash">;
+  /** The session saved with the base program (SPEC §12), so a reload needs no new HELLO. */
+  persistedSession?: number | null;
+  clock?: Clock;
+  random?: () => number;
+  timing?: Partial<LinkTiming>;
+}
+
+interface Inbound {
+  msgId: number;
+  patch: boolean;
+  frags: Map<number, FragmentBuffer>;
+  statements: Map<number, string>;
+  end: End | null;
+  /** NACK rounds the sender answered. */
+  rounds: number;
+  /** What the outstanding NACK asked for: missing seqs, "end", or null when none is out. */
+  asked: Set<number> | "end" | null;
+  /** NACKs in a row that got no answer. */
+  unanswered: number;
+  decisionQueued: boolean;
+  stall: TimerHandle | null;
+  lastFrameAt: number;
+  startedAt: number;
+  bytes: number;
+  done: boolean;
+}
+
+interface Outgoing {
+  /** 0: protocol replies, sent first. 1: ACTION and RPC_CALL. */
+  priority: 0 | 1;
+  /** Called at transmit time; null means there is nothing to send any more. */
+  build: () => Frame[] | null;
+  /** Called after the frames were transmitted. */
+  sent?: () => void;
+  key?: string;
+}
+
+interface ReturnCall {
+  msgId: number;
+  frames: Frame[];
+  attempts: number;
+  retry: TimerHandle | null;
+  timeout: TimerHandle | null;
+  queued: boolean;
+  resolve: (v: unknown) => void;
+  reject: (e: Error) => void;
+  /** RPC: reassembles the RPC_RESULT. */
+  result?: FragmentBuffer;
+}
+
+const COMPLETED_MEMORY = 32;
+
+export class ReceiverLink {
+  readonly events = new Emitter<ReceiverEvents>();
+  private readonly t: LinkTiming;
+  private readonly clock: Clock;
+  private readonly random: () => number;
+  private readonly session: ReceiverSession;
+  private readonly channel: ChannelWatch;
+  private readonly msgIds = new MsgIdCounter();
+  private readonly callIds = new CallIdAllocator();
+  private readonly wake = new Signal();
+  private current: Inbound | null = null;
+  /** Recently completed msgIds; a duplicate END for one is ACKed again. */
+  private completed = new Map<number, true>();
+  private outbox: Outgoing[] = [];
+  private calls = new Map<number, ReturnCall>();
+  private running = false;
+  private pumping = false;
+  private unsubs: Array<() => void> = [];
+
+  constructor(private readonly opts: ReceiverLinkOptions) {
+    this.t = { ...DEFAULT_TIMING, ...opts.timing };
+    this.clock = opts.clock ?? realClock;
+    this.random = opts.random ?? Math.random;
+    this.session = new ReceiverSession(opts.identity, opts.persistedSession ?? null);
+    this.channel = new ChannelWatch(this.clock);
+  }
+
+  /** The adopted session byte, to persist with the base program. */
+  get sessionByte(): number | null {
+    return this.session.session;
+  }
+
+  /** True while an inbound message is incomplete. */
+  get receiving(): boolean {
+    return this.current !== null && !this.current.done;
+  }
+
+  async start(): Promise<void> {
+    if (this.running) return;
+    this.running = true;
+    this.unsubs.push(
+      this.opts.transport.onFrame((b) => this.onBytes(b)),
+      this.opts.transport.onBusyChange((busy) => {
+        this.channel.set(busy);
+        this.wake.notify();
+      }),
+    );
+    await this.opts.transport.start();
+  }
+
+  stop(): void {
+    this.running = false;
+    for (const u of this.unsubs) u();
+    this.unsubs = [];
+    if (this.current) this.clock.clearTimeout(this.current.stall);
+    for (const c of this.calls.values()) this.failCall(c, new Error("link stopped"));
+    this.outbox = [];
+    this.wake.notify();
+    this.opts.transport.stop();
+  }
+
+  // -------------------------------------------------------------------------------------
+  // Return path (SPEC §13)
+
+  /** Sends an ACTION ({ t, m, c, f }); resolves when the sender ACKs it. */
+  sendAction(payload: Record<string, unknown>): Promise<void> {
+    return this.sendReturn(FrameType.ACTION, 0, payload).then(() => undefined);
+  }
+
+  /** A tool call over the air; resolves with the RPC_RESULT body ({ ok, d } or { ok, e }). */
+  call(name: string, args: Record<string, unknown>): Promise<unknown> {
+    return this.sendReturn(FrameType.RPC_CALL, this.callIds.next(), { n: name, a: args });
+  }
+
+  private sendReturn(type: typeof FrameType.ACTION | typeof FrameType.RPC_CALL, callId: number, body: unknown): Promise<unknown> {
+    const session = this.session.session;
+    if (session === null) return Promise.reject(new Error("no session yet: waiting for the sender's HELLO"));
+    const msgId = this.msgIds.next();
+    const enc = encodeJson(body);
+    let frames: Frame[];
+    try {
+      frames = fragmentFrames(
+        { dir: RECEIVER_DIR, type, session, msgId, seq: callId, codec: enc.codec, patch: false },
+        enc.bytes,
+        this.opts.transport.mtu,
+      );
+    } catch (err) {
+      return Promise.reject(err instanceof Error ? err : new Error(String(err)));
+    }
+    return new Promise((resolve, reject) => {
+      const call: ReturnCall = { msgId, frames, attempts: 0, retry: null, timeout: null, queued: false, resolve, reject };
+      if (type === FrameType.RPC_CALL) {
+        call.result = new FragmentBuffer();
+        call.timeout = this.clock.setTimeout(() => this.failCall(call, new Error("tool call timed out")), this.t.rpcTimeoutMs);
+      }
+      this.calls.set(msgId, call);
+      this.queueCall(call);
+    });
+  }
+
+  private queueCall(call: ReturnCall): void {
+    if (call.queued) return;
+    call.queued = true;
+    this.enqueue({
+      priority: 1,
+      build: () => {
+        call.queued = false;
+        return this.calls.get(call.msgId) === call ? call.frames : null;
+      },
+      sent: () => {
+        call.attempts++;
+        this.clock.clearTimeout(call.retry);
+        call.retry = this.clock.setTimeout(() => {
+          if (this.calls.get(call.msgId) !== call) return;
+          if (call.attempts > this.t.returnRetries) this.failCall(call, new Error("no answer from the sender"));
+          else this.queueCall(call);
+        }, this.t.returnRetryMs);
+      },
+    });
+  }
+
+  private finishCall(call: ReturnCall, value: unknown): void {
+    if (this.calls.get(call.msgId) !== call) return;
+    this.calls.delete(call.msgId);
+    this.clock.clearTimeout(call.retry);
+    this.clock.clearTimeout(call.timeout);
+    call.resolve(value);
+  }
+
+  private failCall(call: ReturnCall, err: Error): void {
+    if (this.calls.get(call.msgId) !== call) return;
+    this.calls.delete(call.msgId);
+    this.clock.clearTimeout(call.retry);
+    this.clock.clearTimeout(call.timeout);
+    call.reject(err);
+  }
+
+  // -------------------------------------------------------------------------------------
+  // Inbound
+
+  private onBytes(bytes: Uint8Array): void {
+    if (!this.running) return;
+    const f = decodeFrame(bytes, this.opts.transport.mtu);
+    const at = this.clock.now();
+    if (!f) {
+      this.events.emit("rejected", { bytes: bytes.length, at });
+      return;
+    }
+    this.events.emit("frame", { direction: "in", frame: f, bytes: bytes.length, at });
+    const d = this.session.handle(f);
+    if (d.kind === "drop") return;
+    if (d.kind === "hello") {
+      if (d.mismatch !== null) {
+        this.events.emit("error", { code: d.mismatch, text: "The sender runs a different Cicada version", source: "local" });
+      } else {
+        if (d.reset) this.resetInbound();
+        this.events.emit("session", { session: f.session, reset: d.reset });
+      }
+      this.queueOnce("hello-ack", () => [
+        frame({ dir: RECEIVER_DIR, type: FrameType.HELLO_ACK, session: f.session, msgId: 0, payload: encodeHelloAck(d.ack) }),
+      ]);
+      return;
+    }
+    switch (f.type) {
+      case FrameType.STMT:
+      case FrameType.END:
+        this.onMessageFrame(f);
+        return;
+      case FrameType.ACK:
+        this.onAck(f);
+        return;
+      case FrameType.RPC_RESULT:
+        this.onRpcResult(f);
+        return;
+      case FrameType.ERROR: {
+        const e = decodeError(f.payload);
+        if (e) this.events.emit("error", { ...e, source: "remote" });
+        return;
+      }
+      default:
+        return; // HELLO_ACK, NACK, ACTION, RPC_CALL travel the other way
+    }
+  }
+
+  private onAck(f: Frame): void {
+    const call = this.calls.get(f.msgId);
+    // ACK confirms an ACTION. RPC_CALL is confirmed by its RPC_RESULT, not by ACK.
+    if (call && !call.result) this.finishCall(call, undefined);
+  }
+
+  private onRpcResult(f: Frame): void {
+    const call = this.calls.get(f.msgId);
+    if (!call?.result || f.seq !== call.frames[0]!.seq) return;
+    const done = call.result.add(f);
+    if (!done) return;
+    const body = decodeJson(done.bytes, done.codec);
+    if (body === undefined) {
+      call.result = new FragmentBuffer(); // corrupt: let a retry fetch it again
+      this.events.emit("error", { code: 0, text: "RPC_RESULT could not be decoded", source: "local" });
+      return;
+    }
+    this.finishCall(call, body);
+  }
+
+  private onMessageFrame(f: Frame): void {
+    if (this.completed.has(f.msgId)) {
+      // A late or repeated frame of a finished message. A repeated END means our ACK was lost.
+      if (f.type === FrameType.END) this.queueOnce(`ack:${f.msgId}`, () => [this.ackFrame(f.msgId)]);
+      return;
+    }
+    let m = this.current;
+    if (m && m.msgId !== f.msgId) {
+      if (!m.done) this.complete(m); // the sender moved on: keep what arrived
+      m = null;
+    }
+    if (!m) m = this.current = this.newInbound(f.msgId);
+    m.lastFrameAt = this.clock.now();
+    m.bytes += f.payload.length;
+    if (m.asked !== null && (m.asked === "end" ? f.type === FrameType.END : f.type === FrameType.STMT && m.asked.has(f.seq))) {
+      m.asked = null;
+      m.unanswered = 0;
+      m.rounds++;
+    }
+    if (f.patch) m.patch = true;
+
+    if (f.type === FrameType.END) {
+      const end = decodeEnd(f.payload);
+      if (!end) return;
+      m.end = end;
+      if (end.mode === 1) m.patch = true;
+      this.events.emit("progress", { msgId: m.msgId, received: m.statements.size, count: end.count });
+      this.queueDecision(m);
+    } else {
+      this.onStatementFrame(m, f);
+    }
+    this.armStall(m);
+  }
+
+  private onStatementFrame(m: Inbound, f: Frame): void {
+    if (m.statements.has(f.seq)) return;
+    if (m.end && f.seq >= m.end.count) return;
+    let buf = m.frags.get(f.seq);
+    if (!buf) m.frags.set(f.seq, (buf = new FragmentBuffer()));
+    const done = buf.add(f);
+    if (!done) return;
+    const text = decodeA(done.bytes, done.codec);
+    if (text === null) {
+      m.frags.delete(f.seq); // corrupt despite the CRC: forget it so a resend can replace it
+      this.events.emit("error", { code: 0, text: `statement ${f.seq} could not be decoded`, source: "local" });
+      return;
+    }
+    m.statements.set(f.seq, text);
+    this.events.emit("statement", { msgId: m.msgId, seq: f.seq, text, patch: m.patch || done.patch });
+    this.events.emit("progress", { msgId: m.msgId, received: m.statements.size, count: m.end?.count ?? null });
+  }
+
+  private newInbound(msgId: number): Inbound {
+    const now = this.clock.now();
+    return {
+      msgId,
+      patch: false,
+      frags: new Map(),
+      statements: new Map(),
+      end: null,
+      rounds: 0,
+      asked: null,
+      unanswered: 0,
+      decisionQueued: false,
+      stall: null,
+      lastFrameAt: now,
+      startedAt: now,
+      bytes: 0,
+      done: false,
+    };
+  }
+
+  private missing(m: Inbound): number[] {
+    const out: number[] = [];
+    if (!m.end) return out;
+    for (let i = 0; i < m.end.count; i++) if (!m.statements.has(i)) out.push(i);
+    return out;
+  }
+
+  /** Queues the ACK/NACK decision; it is made when the reply is about to be transmitted. */
+  private queueDecision(m: Inbound): void {
+    if (m.done || m.decisionQueued) return;
+    m.decisionQueued = true;
+    this.enqueue({ priority: 0, build: () => this.decide(m) });
+  }
+
+  private decide(m: Inbound): Frame[] | null {
+    m.decisionQueued = false;
+    if (m.done || this.current !== m) return null;
+    const missing = this.missing(m);
+    if (m.end && missing.length === 0) {
+      this.complete(m);
+      return [this.ackFrame(m.msgId)];
+    }
+    if (this.exhausted(m)) {
+      this.complete(m);
+      return null;
+    }
+    // Without END the count is unknown: an empty bitmap asks for END again.
+    return this.nack(m, missing);
+  }
+
+  /** No more asking: 3 answered rounds, or 5 NACKs in a row went unanswered. */
+  private exhausted(m: Inbound): boolean {
+    return m.rounds >= this.t.maxNackRounds || m.unanswered >= this.t.maxUnansweredNacks;
+  }
+
+  private nack(m: Inbound, missing: number[]): Frame[] {
+    if (m.asked !== null) m.unanswered++;
+    m.asked = missing.length ? new Set(missing) : "end";
+    this.events.emit("nack", { msgId: m.msgId, missing, round: m.rounds + 1 });
+    this.armStall(m);
+    const count = m.end?.count ?? 0;
+    return [
+      frame({
+        dir: RECEIVER_DIR,
+        type: FrameType.NACK,
+        session: this.session.session!,
+        msgId: m.msgId,
+        payload: encodeNack(missing, count),
+      }),
+    ];
+  }
+
+  private armStall(m: Inbound): void {
+    if (m.done) return;
+    this.clock.clearTimeout(m.stall);
+    m.stall = this.clock.setTimeout(() => {
+      m.stall = null;
+      if (m.done || this.current !== m || !this.running) return;
+      if (this.exhausted(m) && !m.decisionQueued) {
+        this.complete(m);
+        return;
+      }
+      this.queueDecision(m);
+    }, this.t.stallMs);
+  }
+
+  private complete(m: Inbound): void {
+    if (m.done) return;
+    m.done = true;
+    this.clock.clearTimeout(m.stall);
+    m.stall = null;
+    this.completed.set(m.msgId, true);
+    if (this.completed.size > COMPLETED_MEMORY) this.completed.delete(this.completed.keys().next().value!);
+    const missing = m.end ? this.missing(m) : null;
+    this.events.emit("complete", {
+      msgId: m.msgId,
+      patch: m.patch,
+      missing,
+      rounds: m.rounds,
+      bytes: m.bytes,
+      ms: this.clock.now() - m.startedAt,
+    });
+    if (m.end && missing && missing.length === 0) {
+      const texts = [...m.statements.entries()].sort(([a], [b]) => a - b).map(([, s]) => s);
+      const ok = hash4Equal(programHashSync(texts), m.end.programHash);
+      this.events.emit("verified", { msgId: m.msgId, ok });
+      if (!ok) {
+        const text = "program hash mismatch";
+        this.events.emit("error", { code: ErrorCode.PROGRAM_HASH_MISMATCH, text, source: "local" });
+        this.enqueue({ priority: 0, build: () => [this.errorFrame(m.msgId, ErrorCode.PROGRAM_HASH_MISMATCH, text)] });
+      }
+    }
+  }
+
+  private resetInbound(): void {
+    if (this.current) this.clock.clearTimeout(this.current.stall);
+    this.current = null;
+    this.completed.clear();
+    this.outbox = this.outbox.filter((o) => o.key === "hello-ack");
+    for (const c of this.calls.values()) this.failCall(c, new Error("new session"));
+  }
+
+  private ackFrame(msgId: number): Frame {
+    return frame({ dir: RECEIVER_DIR, type: FrameType.ACK, session: this.session.session!, msgId });
+  }
+
+  private errorFrame(msgId: number, code: number, text: string): Frame {
+    const payload = encodeError({ code, text }, maxPayload(this.opts.transport.mtu));
+    return frame({ dir: RECEIVER_DIR, type: FrameType.ERROR, session: this.session.session!, msgId, payload });
+  }
+
+  // -------------------------------------------------------------------------------------
+  // Outbound queue and scheduling (SPEC §11)
+
+  private queueOnce(key: string, build: () => Frame[] | null): void {
+    if (this.outbox.some((o) => o.key === key)) return;
+    this.enqueue({ priority: 0, key, build });
+  }
+
+  private enqueue(o: Outgoing): void {
+    this.outbox.push(o);
+    this.wake.notify();
+    void this.pump();
+  }
+
+  /** True while an inbound message is incomplete and its last frame is less than 8 s old. */
+  private inboundActive(): boolean {
+    const m = this.current;
+    return !!m && !m.done && this.clock.now() - m.lastFrameAt < this.t.stallMs;
+  }
+
+  /**
+   * SPEC §11: the receiver never transmits while a message is incomplete and less than 8 s
+   * old. Replies about that message are the exception once its END has arrived (they are
+   * what completes it); everything else, return traffic included, waits.
+   */
+  private takeReady(): Outgoing[] {
+    if (this.inboundActive() && !this.current!.end) return [];
+    const replies = this.outbox.filter((o) => o.priority === 0);
+    if (replies.length) {
+      this.outbox = this.outbox.filter((o) => o.priority !== 0);
+      return replies;
+    }
+    if (this.inboundActive()) return [];
+    const next = this.outbox.find((o) => o.priority === 1);
+    if (!next) return [];
+    this.outbox = this.outbox.filter((o) => o !== next);
+    return [next];
+  }
+
+  private async pump(): Promise<void> {
+    if (this.pumping) return;
+    this.pumping = true;
+    try {
+      while (this.running && this.outbox.length > 0) {
+        const sawBusy = await this.channel.quiet(this.t.idleMs, () => this.running);
+        if (!this.running) break;
+        if (sawBusy) {
+          const backoff = this.t.backoffMinMs + this.random() * (this.t.backoffMaxMs - this.t.backoffMinMs);
+          await sleep(this.clock, backoff);
+          if (this.channel.busy) continue;
+        }
+        const batch = this.takeReady();
+        if (batch.length === 0) {
+          // An inbound message is in progress: check again shortly.
+          await Promise.race([this.wake.wait(), sleep(this.clock, 500)]);
+          continue;
+        }
+        const built: Array<{ o: Outgoing; frames: Frame[] }> = [];
+        for (const o of batch) {
+          const frames = o.build();
+          if (frames && frames.length) built.push({ o, frames });
+        }
+        if (built.length === 0) continue;
+        await this.transmit(built.flatMap((b) => b.frames));
+        for (const b of built) b.o.sent?.();
+      }
+    } finally {
+      this.pumping = false;
+    }
+  }
+
+  private async transmit(frames: Frame[]): Promise<void> {
+    const mtu = this.opts.transport.mtu;
+    const encoded = frames.map((f) => encodeFrame(f, mtu));
+    const total = encoded.reduce((n, b) => n + b.length, 0);
+    this.events.emit("sending", { active: true, bytes: total });
+    try {
+      for (let i = 0; i < frames.length; i++) {
+        if (!this.running) return;
+        if (i > 0) await sleep(this.clock, this.t.frameGapMs);
+        await this.opts.transport.send(encoded[i]!);
+        this.events.emit("frame", { direction: "out", frame: frames[i]!, bytes: encoded[i]!.length, at: this.clock.now() });
+      }
+    } catch (err) {
+      this.events.emit("error", { code: 0, text: `send failed: ${String(err)}`, source: "local" });
+    } finally {
+      this.events.emit("sending", { active: false, bytes: total });
+    }
+  }
+}

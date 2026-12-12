@@ -1,0 +1,25 @@
+{
+  "name": "@cicada/link",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Sender and receiver link engines (SPEC \u00a79, \u00a711, \u00a712, \u00a713): HELLO, statement frames, END, ACK/NACK recovery, return path, scheduling. Pure: driven by a Transport and a Clock",
+  "exports": {
+    ".": "./src/index.ts",
+    "./trial": "./src/trial.ts",
+    "./harness": "./src/harness.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@cicada/protocol": "workspace:*",
+    "@cicada/transport": "workspace:*",
+    "@openuidev/lang-core": "1.3.0"
+  },
+  "devDependencies": {
+    "@cicada/library": "workspace:*",
+    "@types/node": "^26.6.12",
+    "fast-check": "^4.11.0"
+  }
+}
