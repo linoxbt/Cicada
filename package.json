@@ -19,6 +19,7 @@
     "spike:report": "tsx scripts/audio-spike/report-cli.ts",
     "spike:sim": "tsx scripts/audio-sim/run.ts",
     "gate:c": "tsx scripts/audio-sim/gate-c-run.ts",
+    "gate:d": "tsx scripts/audio-sim/gate-d-run.ts",
     "gen": "pnpm -C packages/library gen",
     "bench": "tsx scripts/bench.ts",
     "bench:models": "tsx --env-file-if-exists=.env scripts/bench-models.ts",
