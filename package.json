@@ -25,7 +25,8 @@
     "dict:build": "tsx scripts/build-dict.ts",
     "bench:link": "tsx scripts/bench-link.ts",
     "server": "pnpm --filter @cicada/server dev",
-    "server:replay": "pnpm --filter @cicada/server replay"
+    "server:replay": "pnpm --filter @cicada/server replay",
+    "sender": "pnpm --filter @cicada/sender dev"
   },
   "dependencies": {
     "ggwave": "0.4.0"

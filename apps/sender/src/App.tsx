@@ -1,0 +1,179 @@
+import { library } from "@cicada/library";
+import { Renderer } from "@openuidev/react-lang";
+import { useMemo, useState, useSyncExternalStore } from "react";
+import type { Chip, SenderConsole, Snapshot, TransportKind } from "./console";
+
+const fmt = (n: number) => n.toLocaleString("en-US");
+
+export function App({ model }: { model: SenderConsole }) {
+  const s = useSyncExternalStore(model.subscribe, model.snapshot);
+  return (
+    <div className="console">
+      <TopBar s={s} model={model} />
+      <section className="col left">
+        <Prompt s={s} model={model} />
+        <TurnLog s={s} />
+        <div className="row">
+          <button onClick={() => void model.reset()} disabled={s.busy}>
+            Reset
+          </button>
+          <span className="muted">{s.health ? (s.health.replay ? "Replay mode (DEMO_REPLAY=1)" : `Model ${s.health.model}`) : ""}</span>
+        </div>
+      </section>
+      <section className="col middle">
+        <h2>Mirror · what the phone gets</h2>
+        <Mirror s={s} model={model} />
+        <Strip chips={s.chips} />
+      </section>
+      <section className="col right">
+        <h2>HUD</h2>
+        <Hud s={s} />
+        <h2>Frames</h2>
+        <FrameLog s={s} />
+        <button onClick={() => model.dropNext(2)}>Drop next 2 frames</button>
+      </section>
+    </div>
+  );
+}
+
+function TopBar({ s, model }: { s: Snapshot; model: SenderConsole }) {
+  const i = s.impairment;
+  const slider = (key: keyof typeof i, label: string) => (
+    <label className="slider">
+      {label} {Math.round(i[key] * 100)}%
+      <input
+        type="range"
+        min={0}
+        max={0.8}
+        step={0.05}
+        value={i[key]}
+        aria-label={label}
+        onChange={(e) => model.setImpairment({ ...i, [key]: Number(e.target.value) })}
+      />
+    </label>
+  );
+  return (
+    <header className="top">
+      <span className="wordmark">Cicada</span>
+      <span className="muted">sender</span>
+      <span className={`pill ${s.synced ? "live" : ""}`}>{s.blocked ? "Version mismatch" : s.synced ? "Phone in sync" : "Waiting for phone"}</span>
+      <span className="spacer" />
+      <label>
+        Transport{" "}
+        <select aria-label="Transport" value={s.transport} onChange={(e) => void model.setTransport(e.target.value as TransportKind)}>
+          <option value="loopback">loopback (in this page)</option>
+          <option value="broadcast">broadcast (other tab)</option>
+        </select>
+      </label>
+      {slider("loss", "Loss")}
+      {slider("reorder", "Reorder")}
+      {slider("duplicate", "Duplicate")}
+      {s.health && <span className="muted mono">{s.health.link.protocol} · {s.health.link.frameMax} B frames</span>}
+    </header>
+  );
+}
+
+function Prompt({ s, model }: { s: Snapshot; model: SenderConsole }) {
+  const [text, setText] = useState("I'm a flood relief volunteer in Ward 4. Register a household.");
+  return (
+    <form
+      className="prompt"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (text.trim()) void model.sendPrompt(text.trim());
+      }}
+    >
+      <textarea aria-label="Prompt" value={text} onChange={(e) => setText(e.target.value)} rows={3} />
+      <button type="submit" disabled={s.busy || !s.health?.ok || s.blocked}>
+        {s.busy ? "Sending…" : "Send"}
+      </button>
+      {s.healthError && <p className="error">{s.healthError}</p>}
+      {s.error && <p className="error">{s.error}</p>}
+    </form>
+  );
+}
+
+function TurnLog({ s }: { s: Snapshot }) {
+  return (
+    <ol className="turns" aria-label="Turn log">
+      {s.turns.map((t) => (
+        <li key={t.id} className={t.direction}>
+          {t.text && <div>{t.text}</div>}
+          {t.detail && <div className="muted mono">{t.detail}</div>}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function Mirror({ s, model }: { s: Snapshot; model: SenderConsole }) {
+  const tools = useMemo(() => model.phoneTools(), [model, s.transport, s.health]);
+  return (
+    <div className="mirror" data-testid="mirror">
+      {s.mirror ? (
+        <Renderer
+          library={library}
+          response={s.mirror}
+          isStreaming={s.mirrorStreaming}
+          toolProvider={tools}
+          onAction={(e) => {
+            if (s.transport !== "loopback") return;
+            if (e.type === "continue_conversation") {
+              const ctx = (e.params as { context?: unknown } | undefined)?.context ?? null;
+              model.phoneAction(e.humanFriendlyMessage, ctx, e.formState ?? {});
+            }
+          }}
+        />
+      ) : (
+        <p className="muted">Nothing sent yet.</p>
+      )}
+    </div>
+  );
+}
+
+function Strip({ chips }: { chips: Chip[] }) {
+  return (
+    <ul className="strip" aria-label="Statement strip">
+      {chips.map((c) => (
+        <li key={c.key} className={`chip ${c.state}`} title={c.note ?? c.state}>
+          {c.name}
+          <span className="state">{c.state}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Hud({ s }: { s: Snapshot }) {
+  const m = s.message;
+  const elapsed = m?.startedAt != null ? ((m.doneAt ?? s.now) - m.startedAt) / 1000 : null;
+  const rate = m && elapsed && elapsed > 0 ? m.codecBytes / elapsed : null;
+  const row = (label: string, value: string) => (
+    <div className="hud-row">
+      <span>{label}</span>
+      <span className="mono">{value}</span>
+    </div>
+  );
+  return (
+    <div className="hud" data-testid="hud">
+      {row("This message on air", m ? `${fmt(m.airBytes)} B${elapsed !== null ? ` · ${elapsed.toFixed(1)} s` : ""}` : "–")}
+      {row("Statements", m ? `${m.statements} (${m.mode})` : "–")}
+      {row("OpenUI raw", m ? `${fmt(m.rawBytes)} B` : "–")}
+      {row("OpenUI codec A", m ? `${fmt(m.codecBytes)} B` : "–")}
+      {row("Effective rate", rate !== null ? `${rate.toFixed(1)} B/s` : "–")}
+      {row("Phone sent", `${fmt(s.phoneBytes)} B total`)}
+    </div>
+  );
+}
+
+function FrameLog({ s }: { s: Snapshot }) {
+  return (
+    <ol className="frames mono" aria-label="Frame log">
+      {s.frames.slice(0, 40).map((f) => (
+        <li key={f.id} className={f.side}>
+          {f.side === "laptop" ? (f.direction === "out" ? "→" : "←") : "⇠"} {f.type} m{f.msgId} s{f.seq} {f.bytes} B
+        </li>
+      ))}
+    </ol>
+  );
+}

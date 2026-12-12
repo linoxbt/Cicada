@@ -52,6 +52,8 @@ export interface SenderEvents extends Record<string, unknown> {
   synced: { session: number };
   /** HELLO_ACK ok = 0: blocking "Receiver has a different Cicada version". Nothing more is sent. */
   blocked: { session: number };
+  /** A statement is about to be transmitted for the first time. */
+  statementSending: { msgId: number; seq: number; name: string };
   /** A statement left in a frame for the first time, with its seq. */
   statementSent: { msgId: number; seq: number; name: string; bytes: number; frames: number };
   /** A statement that cannot be sent (too large, error 0x04). It gets no seq. */
@@ -474,6 +476,7 @@ export class SenderLink {
         m.texts.push(stmt.text);
         m.stored.frames.set(seq, frames);
         await begin();
+        this.events.emit("statementSending", { msgId: m.msgId, seq, name: stmt.name });
         for (const f of frames) bytes += await this.transmitOne(f, true);
         this.events.emit("statementSent", { msgId: m.msgId, seq, name: stmt.name, bytes: enc.bytes.length, frames: frames.length });
         continue;
