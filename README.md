@@ -31,10 +31,20 @@ pnpm bench:models --list                         # needs NEBIUS_API_KEY in .env
 pnpm bench:models --models a,b,c --runs 3        # screening; then --runs 10 on the winner (M2)
 ```
 
+## Protocol and codec (Phase 2)
+
+`packages/protocol` is the wire protocol: frames, fragmentation, the statement splitter, codec A and the session rules. See [docs/PROTOCOL.md](docs/PROTOCOL.md).
+
+```sh
+pnpm corpus:gen --model <id>   # 30 corpus programs from Nebius (or --from-spec for the stand-in)
+pnpm corpus:json               # return-path JSON samples from those programs
+pnpm dict:build                # codec A dictionary; --check verifies the committed one
+```
+
 ## Checks
 
 ```sh
 pnpm typecheck
-pnpm test           # unit tests: spike, library, server tools and model call, benchmark scoring
+pnpm test           # unit tests: spike, simulator, library, server, protocol, corpus and dictionary
 pnpm test:e2e       # Chromium with a fake microphone playing a recorded sweep
 ```

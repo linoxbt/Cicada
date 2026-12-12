@@ -11,3 +11,4 @@ export * from "./priority";
 export * from "./splitter";
 export * from "./codecA";
 export { DICT, DICT_ID, DICT_SHA256 } from "./dict.generated";
+export * from "./session";

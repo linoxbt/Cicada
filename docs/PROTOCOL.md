@@ -1,0 +1,145 @@
+# Cicada wire protocol v1
+
+This is the reference for `packages/protocol`: every byte that goes over the air between the laptop (sender) and the phone (receiver). SPEC §9 and §10 define it. This document describes what the code does, including details the spec leaves open, and the byte examples in it are checked by `packages/protocol/src/protocol-doc.test.ts`.
+
+## Frames
+
+Every transmission is one frame: a 5-byte header, a payload, then a 1-byte CRC. A frame is at most `frameMax` bytes. `frameMax` is configured on the sender (`CICADA_FRAME_MAX`, 120 from the simulated Gate A) and announced in HELLO. The encoder refuses anything longer, because ggwave would send it without complaint. The hard ceiling is 140 bytes, ggwave's variable-length limit.
+
+| Byte | Bits | Field | Values |
+|---|---|---|---|
+| 0 | 7–6 | `ver` | `01` |
+| 0 | 5 | `dir` | 0 sender → receiver, 1 receiver → sender |
+| 0 | 4–0 | `type` | see below |
+| 1 | | `session` | random, non-zero, chosen by the sender |
+| 2 | | `msgId` | message number (see Sessions) |
+| 3 | | `seq` | statement index for STMT, call id for RPC frames, otherwise 0 |
+| 4 | 7 | `patch` | 1 on every frame of an edit-mode patch |
+| 4 | 6–5 | `codec` | 0 raw, 1 codec A, 2 codec B (not built), 3 invalid |
+| 4 | 4 | `last` | 1 on the final fragment |
+| 4 | 3–0 | `frag` | fragment index 0–15 |
+| 5 … n−2 | | payload | up to `frameMax − 6` bytes |
+| n−1 | | CRC-8 | poly 0x07, init 0, no reflection, no final XOR (CRC-8/SMBUS), over bytes 0 to n−2 |
+
+### Types and directions
+
+| Code | Type | Direction | Payload |
+|---|---|---|---|
+| 0x01 | HELLO | S→R | `libHash[4] dictId[1] dictHash[4] protocolId[1] frameMax[1]` (11 B) |
+| 0x02 | HELLO_ACK | R→S | HELLO's fields echoed, then `ok[1]` (12 B) |
+| 0x03 | STMT | S→R | one statement, or one fragment of it |
+| 0x04 | END | S→R | `count[1] mode[1] programHash[4]` (6 B) |
+| 0x05 | ACK | both | empty |
+| 0x06 | NACK | R→S | missing-statement bitmap; empty means "resend END" |
+| 0x10 | ACTION | R→S | codec A JSON `{t,m,c,f}` |
+| 0x11 | RPC_CALL | R→S | codec A JSON `{n,a}`; `seq` is the call id |
+| 0x12 | RPC_RESULT | S→R | codec A JSON `{ok,d}` or `{ok,e}`; `seq` is the call id |
+| 0x1F | ERROR | both | `code[1]` then UTF-8 text, cut at a character boundary to fit |
+
+0x07 (PACK) is reserved and not built (A1). A frame whose type travels in the wrong direction, such as a STMT with `dir = 1`, is rejected when it is decoded, like an unknown type.
+
+### Decoding
+
+`parseFrame` checks, in order, length (at least 6 bytes, at most `frameMax`), CRC, version, codec ≠ 3, a known type and the direction. It returns the reason for a rejection (`short`, `long`, `crc`, `version`, `codec`, `type`, `direction`) for the frame log. `decodeFrame` is the spec's signature: the frame, or `null`. The payload is copied, so the receive buffer can be reused.
+
+The CRC catches every single-bit error (tested over random frames). It lets about 1 in 256 random corruptions through. The program hash in END catches those for statements.
+
+### Fragmentation
+
+A payload larger than `frameMax − 6` is split into chunks of exactly that size. Each chunk has the same header, with `frag` 0, 1, … and `last` on the final one. More than 16 fragments is error 0x04 ("statement too large"). An empty payload is one empty frame.
+
+`FragmentBuffer` reassembles one `(session, dir, type, msgId, seq)` in any arrival order. It ignores duplicates and returns the payload exactly once, as soon as every fragment up to `last` is present. A fragment that contradicts the known `last` restarts collection from that fragment.
+
+### Control payloads
+
+- **HELLO / HELLO_ACK.** `libHash` is the first 4 bytes of the library hash, and `dictHash` the first 4 bytes of `dict-v1.sha256`. The receiver compares only the library and the dictionary. A library mismatch is reported before a dictionary mismatch. `protocolId` and `frameMax` are echoed.
+- **END.** `count` is at most 255, so seq values run 0–254. `mode` is 0 for a full program, 1 for a patch.
+- **NACK bitmap.** `ceil(count / 8)` bytes. Statement *i* is bit `i & 7` of byte `i >> 3`, least significant bit first.
+
+<!-- frame:nack -->
+```
+66 5a 01 00 10 08 02 bb
+```
+
+That NACK, from the receiver (`0x66` = version 01, dir 1, type 0x06), session 0x5A, message 1, asks for statements 3 and 9 of a 14-statement message: byte `0x08` is bit 3, and byte `0x02` is bit 1 of the second byte (statement 9). The last byte is the CRC.
+
+## Statements
+
+### Splitting
+
+`StatementSplitter` takes the model's text as it streams and emits each statement as soon as it is complete. It follows lang-core's own statement splitter, so the sender and the parser agree on boundaries:
+
+- Strings use double or single quotes, with backslash escapes, and may span lines.
+- A newline ends a statement only at bracket depth 0 and outside an open ternary.
+- A line that starts with `?` (or with `:` inside a ternary) continues the statement above. So a statement is emitted when the next line's first character arrives, not at its own newline.
+- `#` and `//` comments are dropped, and so are code fence lines, blank lines, and lines that do not start like a statement (`name =` or `$name =`), such as prose. A statement with nothing after `=` is dropped, as lang-core drops it.
+
+The spec's description (emit at a top-level newline) matches for one-statement-per-line programs. These rules add multi-line ternaries, comments and single quotes, which lang-core accepts.
+
+### Minify
+
+Whitespace and comments outside strings are removed. A single space is kept only where two tokens would merge into different ones: two identifiers, keywords or numbers in a row, a number followed by `.`, and operator pairs such as `= =`, which would become `==`. Strings keep their exact source text. Token boundaries mirror lang-core's tokenizer, and the tests check that `parse(minify(s))` equals `parse(s)` for every example, stress and corpus statement.
+
+<!-- frame:stmt -->
+```
+43 5a 01 01 10 68 64 72 3d 43 61 72 64 48 65 61 64
+65 72 28 22 52 65 67 69 73 74 65 72 20 68 6f 75 73
+65 68 6f 6c 64 22 2c 22 46 6c 6f 6f 64 20 72 65 6c
+69 65 66 2c 20 57 61 72 64 20 34 22 29 b0
+```
+
+That is statement 1 (`seq` 0x01) of message 1 in session 0x5A, sent raw (codec 0) in a single frame (`0x10`: last, fragment 0). Its payload is the minified text `hdr=CardHeader("Register household","Flood relief, Ward 4")`, 59 bytes; the frame is 65. With codec A the same frame carries the deflated bytes and has `codec = 01`, so byte 4 is `0x30`. Those bytes depend on the dictionary, so they are not shown here.
+
+### Send order
+
+The sender's queue (`SendQueue`) always sends the most urgent waiting statement next:
+
+| Priority | Statements |
+|---|---|
+| P0 | `root` |
+| P1 | statements `root` names, and `$variable` declarations |
+| P2 | other components and expressions |
+| P3 | `Query(...)` and `Mutation(...)` |
+| P4 | literal arrays, objects and scalars |
+
+Ties keep emission order. When `root` arrives after statements it names, those statements are promoted to P1 while they are still waiting.
+
+### Program hash
+
+The program hash is the first 4 bytes of SHA-256 over the minified statements joined with `\n` in seq order. The receiver hashes the statements it stored by seq, so arrival order does not matter. A mismatch is ERROR 0x03.
+
+## Codec A
+
+Codec A is raw deflate (pako 3, level 9) with a preset dictionary that both apps ship (`src/dict.generated.ts`, `DICT`). If deflate does not make a payload smaller, the raw bytes are sent with `codec = 0`. Decoding never throws: corrupt data or invalid UTF-8 returns `null`, and the statement is then recovered by NACK. Return-path payloads are `JSON.stringify` output through the same codec (`encodeJson` / `decodeJson`).
+
+### The dictionary
+
+`pnpm dict:build` builds `dict-v1.bin` from the corpus, deterministically:
+
+1. Count every substring of 4–40 bytes, and the number of documents it appears in. Keep those found in at least 2 documents.
+2. Score each by occurrences × (length − 3), roughly the bytes a deflate match saves.
+3. Take strings greedily by score. Skip one already inside a chosen string, or one whose 8-byte pieces are mostly in the dictionary already (shifted copies of one long repeat). Drop a chosen string that a better one contains.
+4. The JSON section comes first, at most 1 KB. Programs fill the rest, up to 8 KB. Within each section the most valuable strings go last, where deflate's match distances are shortest.
+
+Held-out programs never feed the dictionary. `pnpm dict:build --check` and a unit test confirm that the committed dictionary is exactly what the committed corpus builds.
+
+**Current state.** The corpus is a stand-in built from the spec's three hand-written reference programs, because the Nebius account has no credits yet (see PHASES, Phase 1 Owner). Codec A works and is tested on it. M5, the held-out check, needs the model corpus: `pnpm corpus:gen --model <id>`, then `pnpm corpus:json` and `pnpm dict:build`, before the Dec 16 freeze. Any change after the freeze bumps `dictId`.
+
+## Sessions and message ids (A5)
+
+- **Session.** The sender picks a random non-zero byte at start and a different one on Reset. Until a HELLO_ACK with `ok = 1` arrives for the current session, the sender sends HELLO (msgId 0) before each message. HELLO_ACK `ok = 0` blocks the sender.
+- **Receiver.** With no session, the receiver accepts only HELLO. A valid HELLO is acknowledged, and its session adopted. A HELLO with a different session from the current one is a reset (`reset: true`). A mismatching HELLO is answered with `ok = 0` and the error code, and the current session is kept. The session byte is persisted with the base program, so a reload keeps working without a new HELLO. Frames from another session, and each side's own echo (its own `dir`), are dropped.
+- **Message ids.** Each side counts its own messages 1–255, wrapping to 1. Replies (ACK, NACK, HELLO_ACK, RPC_RESULT) carry the msgId of the message they answer, with the replier's `dir`. So a frame's type says whose counter its msgId belongs to (`msgIdOwner`), and `isReplyTo` matches a reply by type, direction and msgId.
+- **Call ids.** The receiver allocates 0–255 per session, wrapping. The server's call key is `"<session>:<msgId>:<callId>"`. `CallCache` runs each key's work once and gives duplicate calls the same result, even while the first run is still pending.
+
+Transmit scheduling (resends, then replies, then new messages; messages never interleaved) belongs to the sender app and arrives in Phase 3.
+
+## Differences from the spec text
+
+| Spec | Code | Why |
+|---|---|---|
+| `export const enum FrameType` | a `const` object and a matching type | The same `FrameType.STMT` call sites. Isolated-module builds (Vite, esbuild) do not inline enums across files. |
+| `encodeA` returns `codec: "raw" \| "A"` | returns the frame codec number (0 or 1) | It goes straight into the header field. |
+| `varint` in the package | not built | Only PACK and codec B use it, and neither is built. |
+| Decoder rejects bad CRC, version, length, codec 11 | also rejects unknown types (including PACK) and impossible directions | A v1 receiver must never half-handle one. |
+| Splitter emits at a top-level newline | also handles multi-line ternaries, comments and single quotes | These are lang-core's own rules. |

@@ -79,12 +79,19 @@ This file splits [SPEC.md](SPEC.md) into eight phases, 0 to 7. They follow the b
 - the model call, prompt building, output cleaning and validation shared with the benchmark
 - `pnpm bench:models`
 
-The model run itself waits on the Nebius account (see Owner).
+The model run waits on Nebius credits. The API key is saved (Dec 12), and `GET /v1/models` lists 24 models, but every chat call answers `402 Payment Required: You have exhausted your budget`. The screening command is ready to run the moment credits land:
+
+```
+pnpm bench:models --models deepseek-ai/DeepSeek-V4.1-Flash-1017,Qwen/Qwen3-30B-A3B-Instruct-2507,zai-org/GLM-5.4 --runs 3
+```
+
+In the cloud container the agent works in, Node's built-in fetch only uses the network proxy with `NODE_USE_ENV_PROXY=1` (and `NEBIUS_API_KEY=proxy-injected`, because the proxy adds the real key). On a laptop with `.env`, neither is needed.
 
 **Exit.** The library parses Examples 1 and 2 and the children-under-five patch with zero errors in a test, and the committed prompt matches a fresh generation. The model is chosen and recorded in `docs/BENCHMARKS.md` (M2's acceptance: at least 9/10 clean parses per prompt).
 
 **Owner**
-- Create a Nebius Token Factory account and claim the hackathon credits (link on the Burn The Chat page). The key is entered in the secure credential form the agent opens when `bench-models` first runs; the run waits for it.
+- Claim the hackathon credits on the Nebius Token Factory account (link on the Burn The Chat page). The API key is already saved; the account has no budget yet, so the model choice (M2) and the model corpus (Phase 2) wait on this.
+- Decision, the model. Default: the screening winner by fewest parser errors, then fewest output tokens (SPEC §5), confirmed by the 10-run M2 pass.
 - Register on Burn The Chat and save the build.
 - Ask the eligibility and rules-panel questions on the OpenUI Discord, and record the answers in `docs/NOTES.md` or tell the agent.
 - Write the Tell brief, one paragraph covering what it is and its demo, before the end of Dec 13. Gate A falls back to it.
@@ -109,6 +116,16 @@ The model run itself waits on the Nebius account (see Owner).
 **Owner**
 - Decision, session and message-id rules (A5). Default: built exactly as SPEC A5 states.
 - Decision, `FRAME_MAX`. Default: taken from the Gate A results. If Gate A is still pending, 60 B (BENCHMARKS §2) is used until the results arrive.
+
+**Status (Dec 12).** `packages/protocol` is built and tested (79 tests), with every §16 unit-test area covered. `docs/PROTOCOL.md` describes it, including where the code is stricter than the spec text, and its byte examples are checked by a test. `FRAME_MAX` is 120, from the simulated Gate A.
+
+The corpus pipeline is built and tested: `pnpm corpus:gen`, `pnpm corpus:json` and `pnpm dict:build`, with a fake model in the tests. Without Nebius credits, `corpus/` holds a labelled stand-in, the spec's three hand-written reference programs, so codec A and its tests work today (57% of minified size on those statements). M5, the held-out check, waits on the model corpus. The steps once credits land:
+
+```
+pnpm corpus:gen --model <chosen id> && pnpm corpus:json && pnpm dict:build
+```
+
+Then commit. Do this before the Dec 16 dictionary freeze.
 
 ## Phase 3: Server, sender and receiver over loopback
 
