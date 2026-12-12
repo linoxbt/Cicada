@@ -4,3 +4,8 @@ export * from "./errors";
 export * from "./frames";
 export * from "./fragment";
 export * from "./payloads";
+export * from "./hash";
+export * from "./lex";
+export * from "./minify";
+export * from "./priority";
+export * from "./splitter";
