@@ -50,3 +50,8 @@ export function candidateProgram(base: string, accepted: readonly string[], patc
   const partial = accepted.join("\n");
   return patch ? mergeStatements(base, partial) : partial;
 }
+
+/** The program's declared state values (`$sz = "1"`), keyed by name with the `$`. */
+export function stateDefaults(program: string): Record<string, unknown> {
+  return program ? parser.parse(program).stateDeclarations : {};
+}

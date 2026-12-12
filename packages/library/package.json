@@ -11,7 +11,8 @@
     "./spec": "./generated/system-prompt.spec.json",
     "./system-prompt.txt": "./generated/system-prompt.txt",
     "./examples": "./src/examples.ts",
-    "./hash": "./src/hash.ts"
+    "./hash": "./src/hash.ts",
+    "./devtools-off": "./src/devtools-off.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",

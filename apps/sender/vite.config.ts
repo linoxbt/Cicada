@@ -6,12 +6,21 @@ import { defineConfig } from "vite";
 // browser never needs CORS and the API key never leaves the server. HTTPS (self-signed) is
 // on because the microphone needs a secure origin on the LAN (Phase 4); CICADA_HTTP=1 turns
 // it off for local tests.
+//
+// /phone/ is the receiver's dev server (pnpm receiver), proxied so the phone tab shares this
+// origin: the broadcast transport (two tabs, Phase 3) only connects same-origin pages.
+const http = process.env.CICADA_HTTP === "1";
+const receiver = `${http ? "http" : "https"}://127.0.0.1:${process.env.RECEIVER_PORT || 5174}`;
+
 export default defineConfig({
-  plugins: [react(), ...(process.env.CICADA_HTTP === "1" ? [] : [basicSsl()])],
+  plugins: [react(), ...(http ? [] : [basicSsl()])],
   server: {
     port: Number(process.env.SENDER_PORT) || 5173,
     strictPort: true,
     host: true,
-    proxy: { "/api": { target: `http://127.0.0.1:${process.env.PORT || 8787}`, changeOrigin: false } },
+    proxy: {
+      "/api": { target: `http://127.0.0.1:${process.env.PORT || 8787}`, changeOrigin: false },
+      "/phone": { target: receiver, ws: true, secure: false, changeOrigin: false },
+    },
   },
 });

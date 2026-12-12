@@ -26,7 +26,8 @@
     "bench:link": "tsx scripts/bench-link.ts",
     "server": "pnpm --filter @cicada/server dev",
     "server:replay": "pnpm --filter @cicada/server replay",
-    "sender": "pnpm --filter @cicada/sender dev"
+    "sender": "pnpm --filter @cicada/sender dev",
+    "receiver": "pnpm --filter @cicada/receiver dev"
   },
   "dependencies": {
     "ggwave": "0.4.0"

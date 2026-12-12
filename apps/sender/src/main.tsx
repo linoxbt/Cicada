@@ -1,4 +1,4 @@
-import "./devtools-off";
+import "@cicada/library/devtools-off";
 import "@openuidev/react-ui/components.css";
 import "./styles.css";
 import { StrictMode } from "react";

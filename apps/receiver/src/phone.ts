@@ -1,0 +1,254 @@
+// The phone's state (SPEC §12, §13, §15): the link, the program it renders, the status bar and
+// the details sheet. A small external store for useSyncExternalStore; React only draws it.
+
+import { library } from "@cicada/library";
+import { libraryHash } from "@cicada/library/hash";
+import { TOOL_NAMES } from "@cicada/library/tools";
+import {
+  type PhoneActionEvent,
+  ReceiverLink,
+  ReceiverProgram,
+  type ToolFunction,
+  actionPayload,
+  phoneToolProvider,
+  travels,
+} from "@cicada/link";
+import { DICT_ID, DICT_SHA256, type Frame, frameTypeName, hash4FromHex } from "@cicada/protocol";
+import { BroadcastChannelTransport, type Impairment, NO_IMPAIRMENT, type Transport } from "@cicada/transport";
+import { FLASH_MS, type Status, type StatusInput, statusOf } from "./status";
+
+export type TransportKind = "broadcast";
+
+export interface PhoneOptions {
+  transport: TransportKind;
+  /** Frame size limit; must match the laptop's CICADA_FRAME_MAX. */
+  mtu: number;
+  /** Simulated loss on what this phone hears (development and Gate B). */
+  impairment: Impairment;
+}
+
+/** Reads ?transport=, ?mtu=, ?loss=, ?reorder=, ?dup= from the page URL. */
+export function optionsFromUrl(search: string): PhoneOptions {
+  const q = new URLSearchParams(search);
+  const num = (k: string, d: number, max: number) => {
+    const v = Number(q.get(k));
+    return q.has(k) && Number.isFinite(v) ? Math.min(Math.max(v, 0), max) : d;
+  };
+  return {
+    transport: "broadcast",
+    mtu: num("mtu", 120, 140),
+    impairment: { ...NO_IMPAIRMENT, loss: num("loss", 0, 0.9), reorder: num("reorder", 0, 0.9), duplicate: num("dup", 0, 0.9) },
+  };
+}
+
+export type ChipState = "arrived" | "asked" | "missing";
+
+export interface Chip {
+  seq: number;
+  name: string;
+  state: ChipState;
+}
+
+export interface FrameEntry {
+  id: number;
+  direction: "in" | "out";
+  type: string;
+  msgId: number;
+  seq: number;
+  bytes: number;
+}
+
+export interface Snapshot {
+  ready: boolean;
+  transport: TransportKind;
+  online: boolean;
+  /** The channel is busy (someone is transmitting): the live dot. */
+  level: boolean;
+  status: Status;
+  /** Bytes heard for the message on screen. */
+  bytesIn: number;
+  bytesOut: number;
+  program: string;
+  streaming: boolean;
+  chips: Chip[];
+  frames: FrameEntry[];
+  session: number | null;
+  versions: { library: string; dictionary: string };
+  error: string | null;
+}
+
+const FRAME_LOG = 60;
+const NAME = /^\s*(\$?[A-Za-z_]\w*)\s*=/;
+
+export class Phone {
+  private snap: Snapshot;
+  private readonly listeners = new Set<() => void>();
+  private link: ReceiverLink | null = null;
+  private transport: Transport | null = null;
+  private readonly program = new ReceiverProgram();
+  private status: Omit<StatusInput, "now"> = { receiving: null, waitingFor: null, sending: null, completed: null, newSessionAt: null };
+  private asked = new Set<number>();
+  private msgId: number | null = null;
+  private ids = 0;
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private tools: Record<string, ToolFunction> = {};
+
+  constructor(readonly options: PhoneOptions) {
+    this.snap = {
+      ready: false,
+      transport: options.transport,
+      online: typeof navigator === "undefined" ? true : navigator.onLine,
+      level: false,
+      status: statusOf({ ...this.status, now: Date.now() }),
+      bytesIn: 0,
+      bytesOut: 0,
+      program: "",
+      streaming: false,
+      chips: [],
+      frames: [],
+      session: null,
+      versions: { library: "", dictionary: `#${DICT_ID} ${DICT_SHA256.slice(0, 8)}` },
+      error: null,
+    };
+  }
+
+  subscribe = (cb: () => void): (() => void) => {
+    this.listeners.add(cb);
+    return () => this.listeners.delete(cb);
+  };
+
+  snapshot = (): Snapshot => this.snap;
+
+  private set(patch: Partial<Snapshot>): void {
+    this.snap = { ...this.snap, ...patch };
+    for (const l of this.listeners) l();
+  }
+
+  private refreshStatus(): void {
+    this.set({ status: statusOf({ ...this.status, now: Date.now() }) });
+  }
+
+  private setStatus(patch: Partial<Omit<StatusInput, "now">>): void {
+    this.status = { ...this.status, ...patch };
+    this.refreshStatus();
+  }
+
+  /** The tools the program's Query/Mutation calls run: every one runs on the laptop. */
+  toolProvider(): Record<string, ToolFunction> {
+    return this.tools;
+  }
+
+  async start(): Promise<void> {
+    if (this.link) return;
+    // What this build can render and decode, sent back in HELLO_ACK and checked against HELLO.
+    const lib = await libraryHash(library.toJSONSchema());
+    const transport = new BroadcastChannelTransport({ mtu: this.options.mtu, impairment: { ...this.options.impairment } });
+    const link = new ReceiverLink({ transport, identity: { libHash: hash4FromHex(lib.sha256), dictId: DICT_ID, dictHash: hash4FromHex(DICT_SHA256) } });
+    this.transport = transport;
+    this.link = link;
+    this.tools = phoneToolProvider(link, TOOL_NAMES);
+    this.wire(link, transport);
+    await link.start();
+    this.timer = setInterval(() => this.refreshStatus(), 500);
+    if (typeof window !== "undefined") {
+      window.addEventListener("online", this.onNetwork);
+      window.addEventListener("offline", this.onNetwork);
+    }
+    this.set({ ready: true, versions: { ...this.snap.versions, library: `${lib.version} ${lib.sha256.slice(0, 8)}` } });
+  }
+
+  stop(): void {
+    this.link?.stop();
+    this.link = null;
+    this.transport = null;
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    if (typeof window !== "undefined") {
+      window.removeEventListener("online", this.onNetwork);
+      window.removeEventListener("offline", this.onNetwork);
+    }
+  }
+
+  private onNetwork = (): void => this.set({ online: navigator.onLine });
+
+  /** A tap in the generated UI. `defaults` are the program's declared state values. */
+  action(event: PhoneActionEvent, defaults: Readonly<Record<string, unknown>>): void {
+    const link = this.link;
+    if (!link || !travels(event)) return;
+    link.sendAction(actionPayload(event, defaults)).catch((err: unknown) => this.set({ error: `Not delivered: ${String(err instanceof Error ? err.message : err)}` }));
+  }
+
+  private log(direction: "in" | "out", f: Frame, bytes: number): void {
+    const entry: FrameEntry = { id: ++this.ids, direction, type: frameTypeName(f.type), msgId: f.msgId, seq: f.seq, bytes };
+    this.set({ frames: [entry, ...this.snap.frames].slice(0, FRAME_LOG) });
+  }
+
+  private chip(seq: number, patch: Partial<Chip> & { state: ChipState }): void {
+    const chips = [...this.snap.chips];
+    const i = chips.findIndex((c) => c.seq === seq);
+    if (i >= 0) chips[i] = { ...chips[i]!, ...patch };
+    else chips.push({ seq, name: patch.name ?? `#${seq}`, state: patch.state });
+    chips.sort((a, b) => a.seq - b.seq);
+    this.set({ chips });
+  }
+
+  /** A new message started: the strip and the byte count are for this one now. */
+  private begin(msgId: number): void {
+    if (this.msgId === msgId) return;
+    this.msgId = msgId;
+    this.asked.clear();
+    this.set({ chips: [], bytesIn: 0, error: null });
+  }
+
+  private wire(link: ReceiverLink, transport: Transport): void {
+    transport.onBusyChange((busy) => this.set({ level: busy }));
+    link.events.on("frame", (e) => {
+      if (e.direction === "in" && e.frame.dir === 1) return; // our own echo
+      this.log(e.direction, e.frame, e.bytes);
+      if (e.direction === "out") this.set({ bytesOut: this.snap.bytesOut + e.bytes });
+      else if (e.frame.dir === 0 && e.frame.msgId !== 0) {
+        this.begin(e.frame.msgId);
+        this.set({ bytesIn: this.snap.bytesIn + e.bytes });
+      }
+    });
+    link.events.on("session", (e) => {
+      if (e.reset) {
+        this.program.reset();
+        this.msgId = null;
+        this.set({ program: "", streaming: false, chips: [], bytesIn: 0 });
+        this.setStatus({ receiving: null, waitingFor: null, newSessionAt: Date.now() });
+      }
+      this.set({ session: e.session });
+    });
+    link.events.on("statement", (e) => {
+      this.begin(e.msgId);
+      this.program.statement(e.msgId, e.seq, e.text, e.patch);
+      this.chip(e.seq, { name: NAME.exec(e.text)?.[1] ?? `#${e.seq}`, state: "arrived" });
+      this.set({ program: this.program.display, streaming: true });
+      if (this.asked.delete(e.seq)) this.setStatus({ waitingFor: this.asked.size || null });
+    });
+    link.events.on("progress", (e) => {
+      this.begin(e.msgId);
+      this.setStatus({ receiving: { received: e.received, count: e.count } });
+    });
+    link.events.on("nack", (e) => {
+      this.asked = new Set(e.missing);
+      for (const seq of e.missing) this.chip(seq, { state: "asked" });
+      this.setStatus({ waitingFor: e.missing.length || null });
+    });
+    link.events.on("complete", (e) => {
+      this.program.complete(e.msgId);
+      for (const seq of e.missing ?? []) this.chip(seq, { state: "missing" });
+      this.asked.clear();
+      this.set({ program: this.program.display, streaming: false });
+      this.setStatus({ receiving: null, waitingFor: null, completed: { at: Date.now(), bytes: e.bytes, ms: e.ms, missing: e.missing?.length ?? 0 } });
+    });
+    link.events.on("verified", (e) => {
+      if (!e.ok) this.set({ error: "The screen differs from what the laptop sent; the laptop was told" });
+    });
+    link.events.on("sending", (e) => this.setStatus({ sending: e.active ? e.bytes : null }));
+    link.events.on("error", (e) => this.set({ error: e.source === "remote" ? `Laptop: ${e.text}` : e.text }));
+  }
+}
+
+export { FLASH_MS };

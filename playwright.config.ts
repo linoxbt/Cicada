@@ -5,9 +5,18 @@ import { FIXTURE_WAV } from "./scripts/audio-spike/e2e/fixture";
 
 const SPIKE_PORT = 5174;
 
+// Gate B (apps/receiver/e2e): replay server, receiver and sender dev servers on their own
+// ports, plain HTTP. The phone is served through the sender's origin (/phone/).
+const GATE_B = { server: 8797, sender: 5193, receiver: 5194 };
+const gateBEnv = {
+  CICADA_HTTP: "1",
+  PORT: String(GATE_B.server),
+  SENDER_PORT: String(GATE_B.sender),
+  RECEIVER_PORT: String(GATE_B.receiver),
+};
+
 export default defineConfig({
   testDir: ".",
-  testMatch: ["scripts/**/e2e/**/*.spec.ts", "apps/**/e2e/**/*.spec.ts"],
   outputDir: "test-results",
   globalSetup: "./scripts/audio-spike/e2e/global-setup.ts",
   timeout: 120_000,
@@ -18,6 +27,7 @@ export default defineConfig({
   projects: [
     {
       name: "chromium-fake-mic",
+      testMatch: ["scripts/**/e2e/**/*.spec.ts"],
       use: {
         ...devices["Desktop Chrome"],
         baseURL: `http://localhost:${SPIKE_PORT}`,
@@ -32,12 +42,40 @@ export default defineConfig({
         },
       },
     },
+    {
+      name: "gate-b",
+      testMatch: ["apps/**/e2e/**/*.spec.ts"],
+      use: { ...devices["Desktop Chrome"], baseURL: `http://localhost:${GATE_B.sender}` },
+    },
   ],
-  webServer: {
-    command: "pnpm spike",
-    url: `http://localhost:${SPIKE_PORT}/audio-spike.html`,
-    env: { SPIKE_HTTP: "1", SPIKE_PORT: String(SPIKE_PORT) },
-    reuseExistingServer: false,
-    timeout: 60_000,
-  },
+  webServer: [
+    {
+      command: "pnpm spike",
+      url: `http://localhost:${SPIKE_PORT}/audio-spike.html`,
+      env: { SPIKE_HTTP: "1", SPIKE_PORT: String(SPIKE_PORT) },
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+    {
+      command: "pnpm server:replay",
+      url: `http://127.0.0.1:${GATE_B.server}/api/health`,
+      env: gateBEnv,
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+    {
+      command: "pnpm receiver",
+      url: `http://localhost:${GATE_B.receiver}/phone/`,
+      env: gateBEnv,
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+    {
+      command: "pnpm sender",
+      url: `http://localhost:${GATE_B.sender}/phone/`,
+      env: gateBEnv,
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+  ],
 });

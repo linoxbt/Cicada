@@ -3,5 +3,5 @@
   "compilerOptions": {
     "types": ["node", "vite/client"]
   },
-  "include": ["scripts/**/*.ts", "vitest.config.ts", "playwright.config.ts"]
+  "include": ["scripts/**/*.ts", "apps/*/e2e/**/*.ts", "vitest.config.ts", "playwright.config.ts"]
 }

@@ -1,6 +1,6 @@
 import { library } from "@cicada/library";
 import { Renderer } from "@openuidev/react-lang";
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Chip, SenderConsole, Snapshot, TransportKind } from "./console";
 
 const fmt = (n: number) => n.toLocaleString("en-US");
@@ -108,6 +108,7 @@ function TurnLog({ s }: { s: Snapshot }) {
 
 function Mirror({ s, model }: { s: Snapshot; model: SenderConsole }) {
   const tools = useMemo(() => model.phoneTools(), [model, s.transport, s.health]);
+  const defaults = useRef<Record<string, unknown>>({});
   return (
     <div className="mirror" data-testid="mirror">
       {s.mirror ? (
@@ -116,12 +117,12 @@ function Mirror({ s, model }: { s: Snapshot; model: SenderConsole }) {
           response={s.mirror}
           isStreaming={s.mirrorStreaming}
           toolProvider={tools}
+          onParseResult={(r) => {
+            if (r) defaults.current = r.stateDeclarations;
+          }}
           onAction={(e) => {
-            if (s.transport !== "loopback") return;
-            if (e.type === "continue_conversation") {
-              const ctx = (e.params as { context?: unknown } | undefined)?.context ?? null;
-              model.phoneAction(e.humanFriendlyMessage, ctx, e.formState ?? {});
-            }
+            // Only the loopback mirror is a phone; in broadcast mode the phone is the other tab.
+            if (s.transport === "loopback") model.phoneAction(e, defaults.current);
           }}
         />
       ) : (

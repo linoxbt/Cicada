@@ -6,12 +6,23 @@
 // display, and its taps and tool calls travel back over the simulated air); "broadcast"
 // talks to the receiver app in another tab, and the mirror shows what was sent.
 
-import { ReceiverLink, ReceiverProgram, SenderLink } from "@cicada/link";
+import { TOOL_NAMES } from "@cicada/library/tools";
+import {
+  type PhoneActionEvent,
+  ReceiverLink,
+  ReceiverProgram,
+  SenderLink,
+  type ToolFunction,
+  actionPayload,
+  formStateOf,
+  phoneToolProvider,
+  travels,
+} from "@cicada/link";
 import { type Frame, FrameType, encodeA, frameTypeName, hash4FromHex } from "@cicada/protocol";
 import { BroadcastChannelTransport, type Impairer, type Impairment, type Transport, createLoopbackPair } from "@cicada/transport";
 import { TurnPipeline } from "./pipeline";
 import { readSse } from "./sse";
-import type { StatementError } from "./validate";
+import { type StatementError, stateDefaults } from "./validate";
 
 export type TransportKind = "loopback" | "broadcast";
 export type ChipState = "queued" | "fixing" | "sending" | "sent" | "acked" | "resent" | "dropped";
@@ -263,10 +274,9 @@ export class SenderConsole {
       for (const c of this.snap.chips) if (c.key.startsWith(`${e.msgId}:`) && c.state !== "dropped") this.chip(c.key, { state: "acked" });
       const m = this.snap.message;
       if (m && m.msgId === e.msgId && m.doneAt === null) this.set({ message: { ...m, doneAt: performance.now() } });
-      if (this.snap.transport === "broadcast") {
-        this.sentProgram.complete(e.msgId);
-        this.set({ mirror: this.sentProgram.display, mirrorStreaming: false });
-      }
+      // What the laptop sent and the phone confirmed: the base of the next turn in every mode.
+      this.sentProgram.complete(e.msgId);
+      if (this.snap.transport === "broadcast") this.set({ mirror: this.sentProgram.display, mirrorStreaming: false });
     });
     link.events.on("nacked", (e) => {
       for (const seq of e.missing) {
@@ -302,27 +312,14 @@ export class SenderConsole {
   }
 
   /** In loopback mode the mirror is the phone: its taps and tool calls go over the air. */
-  phoneTools(): Record<string, (args: Record<string, unknown>) => Promise<unknown>> | null {
-    const phone = this.phone;
-    if (!phone) return null;
-    const call = async (name: string, args: Record<string, unknown>) => {
-      const r = (await phone.call(name, args)) as { ok: boolean; d?: unknown; e?: string };
-      if (!r.ok) throw new Error(r.e ?? "tool failed");
-      return r.d;
-    };
-    return {
-      register_household: (a) => call("register_household", a),
-      list_clinics: (a) => call("list_clinics", a),
-      relief_stock: (a) => call("relief_stock", a),
-      registrations_summary: (a) => call("registrations_summary", a),
-    };
+  phoneTools(): Record<string, ToolFunction> | null {
+    return this.phone ? phoneToolProvider(this.phone, TOOL_NAMES) : null;
   }
 
-  phoneAction(message: string, context: unknown, formState: unknown): void {
-    const payload: Record<string, unknown> = { t: "c", m: message };
-    if (context !== undefined && context !== null) payload.c = context;
-    if (formState && typeof formState === "object" && Object.keys(formState).length) payload.f = formState;
-    void this.phone?.sendAction(payload).catch((err: unknown) => this.set({ error: `Action not delivered: ${String(err)}` }));
+  /** A tap in the loopback phone; `defaults` are the program's declared state values. */
+  phoneAction(event: PhoneActionEvent, defaults: Readonly<Record<string, unknown>>): void {
+    if (!travels(event)) return;
+    void this.phone?.sendAction(actionPayload(event, defaults)).catch((err: unknown) => this.set({ error: `Action not delivered: ${String(err)}` }));
   }
 
   private chip(key: string, patch: Partial<Chip>): void {
@@ -348,7 +345,9 @@ export class SenderConsole {
   private async onPhoneAction(payload: unknown): Promise<void> {
     const p = (payload ?? {}) as { m?: string; c?: unknown; f?: unknown };
     this.turn("in", `< ACTION ${p.m ?? ""}`, "");
-    await this.runTurn({ action: { message: p.m ?? "", context: p.c ?? null, formState: p.f ?? {} } }, null);
+    // The phone left out every field still at its declared default; put them back for the model.
+    const formState = formStateOf(p, stateDefaults(this.sentProgram.base));
+    await this.runTurn({ action: { message: p.m ?? "", context: p.c ?? null, formState } }, null);
   }
 
   private async onPhoneCall(msgId: number, callId: number, key: string, name: string, args: unknown): Promise<void> {
@@ -371,7 +370,7 @@ export class SenderConsole {
     if (!sender || this.snap.busy) return;
     if (label) this.turn("out", label, "");
     this.set({ busy: true, error: null });
-    const base = this.snap.transport === "loopback" ? this.phoneProgram.base : this.sentProgram.base;
+    const base = this.sentProgram.base;
     let pipeline: TurnPipeline | null = null;
     const rec = { patch: false, byName: new Map<string, string>() };
     try {

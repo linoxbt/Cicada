@@ -1,0 +1,46 @@
+// The status bar (SPEC §12, "Status the receiver must show"). A pure function of the phone's
+// state and the time, so every rule is unit-tested and the UI only re-evaluates it.
+
+export type StatusTone = "idle" | "live" | "wait" | "done" | "warn";
+
+export interface Status {
+  text: string;
+  tone: StatusTone;
+}
+
+/** How long "Received …", "New session" and "… could not be received" stay up. */
+export const FLASH_MS = 3000;
+
+export interface StatusInput {
+  now: number;
+  /** A message is arriving: statements so far and the count once END has arrived. */
+  receiving: { received: number; count: number | null } | null;
+  /** The last NACK asked for these statements and they have not all arrived yet. */
+  waitingFor: number | null;
+  /** This side is transmitting a burst of this many bytes. */
+  sending: number | null;
+  /** The last completed message. */
+  completed: { at: number; bytes: number; ms: number; missing: number } | null;
+  /** When the sender started a new session (a reset), if it replaced another one. */
+  newSessionAt: number | null;
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+export function statusOf(s: StatusInput): Status {
+  if (s.sending !== null) return { text: `Sending ${plural(s.sending, "byte", "bytes")}`, tone: "live" };
+  if (s.waitingFor !== null && s.waitingFor > 0) return { text: `Waiting for ${plural(s.waitingFor, "card", "cards")}`, tone: "wait" };
+  if (s.receiving) {
+    const { received, count } = s.receiving;
+    return { text: count === null ? `Receiving ${received}` : `Receiving ${received} of ${count}`, tone: "live" };
+  }
+  const recent = (at: number | null) => at !== null && s.now - at < FLASH_MS;
+  // The newer of the two flashes wins.
+  const c = s.completed;
+  if (c && recent(c.at) && !(s.newSessionAt !== null && s.newSessionAt > c.at && recent(s.newSessionAt))) {
+    if (c.missing > 0) return { text: `${plural(c.missing, "card", "cards")} could not be received`, tone: "warn" };
+    return { text: `Received ${c.bytes} bytes in ${Math.max(1, Math.round(c.ms / 1000))} s`, tone: "done" };
+  }
+  if (recent(s.newSessionAt)) return { text: "New session", tone: "done" };
+  return { text: "Listening", tone: "idle" };
+}
