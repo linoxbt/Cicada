@@ -52,7 +52,11 @@ export type FrameDirection = "in" | "out";
 
 export interface ReceiverEvents extends Record<string, unknown> {
   /** Every valid frame heard (including our own echo) and every frame sent. */
-  frame: { direction: FrameDirection; frame: Frame; bytes: number; at: number };
+  /**
+   * A frame passed the CRC. `ignored` (inbound only): it was dropped before use, because no
+   * session is adopted yet (HELLO not heard) or it belongs to another session.
+   */
+  frame: { direction: FrameDirection; frame: Frame; bytes: number; at: number; ignored?: "no-session" | "other-session" };
   /** A frame that failed CRC, version, length, codec or type checks. */
   rejected: { bytes: number; at: number };
   /** HELLO adopted a session. `reset`: it replaced another one ("New session"). */
@@ -283,15 +287,19 @@ export class ReceiverLink {
       this.events.emit("rejected", { bytes: bytes.length, at });
       return;
     }
-    this.events.emit("frame", { direction: "in", frame: f, bytes: bytes.length, at });
+    const before = this.sessionByte;
     const d = this.session.handle(f);
+    const ignored = d.kind === "drop" && (d.reason === "no-session" || d.reason === "other-session") ? d.reason : undefined;
+    this.events.emit("frame", { direction: "in", frame: f, bytes: bytes.length, at, ...(ignored ? { ignored } : {}) });
     if (d.kind === "drop") return;
     if (d.kind === "hello") {
       if (d.mismatch !== null) {
         this.events.emit("error", { code: d.mismatch, text: "The sender runs a different Cicada version", source: "local" });
       } else {
         if (d.reset) this.resetInbound();
-        this.events.emit("session", { session: f.session, reset: d.reset });
+        // The laptop repeats HELLO until it hears back, so most HELLOs confirm the session the
+        // phone already holds: only a new one is news.
+        if (before !== f.session) this.events.emit("session", { session: f.session, reset: d.reset });
       }
       this.queueOnce("hello-ack", () => [
         frame({ dir: RECEIVER_DIR, type: FrameType.HELLO_ACK, session: f.session, msgId: 0, payload: encodeHelloAck(d.ack) }),

@@ -124,6 +124,15 @@ type Job = { kind: "resend"; msgId: number; seqs: Set<number> } | { kind: "reply
 
 const STORE_SIZE = 5;
 const MAX_RESEND_COPIES = 3;
+/**
+ * Until the receiver confirms the session, HELLO goes out again before every HELLO_EVERY-th
+ * statement and once more before END. A receiver drops every frame of a session whose HELLO it
+ * has not heard, so one HELLO lost to the room (or a phone that starts listening a moment late)
+ * would otherwise cost the whole message. Over sound the phone cannot answer mid-message, so on
+ * the first message this costs about one 17-byte frame per four statements; once the session is
+ * confirmed it costs nothing.
+ */
+const HELLO_EVERY = 4;
 const CALL_MEMORY = 256;
 
 export class SenderLink {
@@ -512,6 +521,7 @@ export class SenderLink {
         m.stored.alt.set(seq, alt);
         m.stored.sends.set(seq, 1);
         await begin();
+        if (seq > 0 && seq % HELLO_EVERY === 0 && this.session.needsHello) await this.transmitOne(this.helloFrame(), true);
         this.events.emit("statementSending", { msgId: m.msgId, seq, name: stmt.name });
         for (const f of frames) bytes += await this.transmitOne(f, true);
         this.events.emit("statementSent", { msgId: m.msgId, seq, name: stmt.name, bytes: enc.bytes.length, frames: frames.length });
@@ -531,6 +541,9 @@ export class SenderLink {
       payload: encodeEnd({ count: m.texts.length, mode: m.patch ? 1 : 0, programHash: programHashSync(m.texts) }),
     });
     m.stored.end = end;
+    // A receiver that missed every HELLO so far still adopts the session here, then asks for
+    // what it is missing when END arrives.
+    if (this.session.needsHello && m.texts.length > 1) await this.transmitOne(this.helloFrame(), true);
     bytes += await this.transmitOne(end, true);
     this.events.emit("sending", { active: false, bytes });
     this.events.emit("ended", { msgId: m.msgId, count: m.texts.length, bytes });

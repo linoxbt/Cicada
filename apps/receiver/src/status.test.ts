@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { FLASH_MS, resumeFlashes, type StatusInput, statusOf } from "./status";
+import { FLASH_MS, resumeFlashes, type StatusInput, statusOf, UNSYNCED_MS } from "./status";
 
-const idle: StatusInput = { now: 100_000, receiving: null, waitingFor: null, sending: null, completed: null, newSessionAt: null };
+const idle: StatusInput = { now: 100_000, receiving: null, waitingFor: null, sending: null, completed: null, newSessionAt: null, unsyncedAt: null };
 
 describe("statusOf", () => {
   it("listens when nothing is happening", () => {
@@ -56,5 +56,14 @@ describe("statusOf", () => {
     const resumed = resumeFlashes({ ...idle, completed, newSessionAt: idle.now - FLASH_MS - 1 }, idle.now, idle.now + 2000);
     expect(resumed.completed).toBe(completed);
     expect(resumed.newSessionAt).toBe(idle.now - FLASH_MS - 1);
+  });
+
+  it("says it hears the laptop when it has to ignore frames, and forgets that after a while", () => {
+    expect(statusOf({ ...idle, unsyncedAt: idle.now - 1000 })).toEqual({ text: "Hearing the laptop, waiting for its start signal", tone: "wait" });
+    expect(statusOf({ ...idle, unsyncedAt: idle.now - UNSYNCED_MS }).text).toBe("Listening");
+  });
+
+  it("an arriving message wins over the unsynced notice", () => {
+    expect(statusOf({ ...idle, unsyncedAt: idle.now, receiving: { received: 2, count: null } }).text).toBe("Receiving 2");
   });
 });

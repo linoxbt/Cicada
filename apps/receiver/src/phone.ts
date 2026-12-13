@@ -119,7 +119,7 @@ export class Phone {
   private formState: Record<string, unknown> = {};
   /** This build's library hash, once open() has computed it. */
   private libSha = "";
-  private status: Omit<StatusInput, "now"> = { receiving: null, waitingFor: null, sending: null, completed: null, newSessionAt: null };
+  private status: Omit<StatusInput, "now"> = { receiving: null, waitingFor: null, sending: null, completed: null, newSessionAt: null, unsyncedAt: null };
   private sendStartedAt = 0;
   /** The message on screen: its statements by seq and the base it lands on, for the byte HUD. */
   private readonly msgTexts = new Map<number, string>();
@@ -357,7 +357,10 @@ export class Phone {
       if (e.direction === "in" && e.frame.dir === 1) return; // our own echo
       this.log(e.direction, e.frame, e.bytes);
       if (e.direction === "out") this.set({ bytesOut: this.snap.bytesOut + e.bytes });
-      else if (e.frame.dir === 0 && (e.frame.type === FrameType.STMT || e.frame.type === FrameType.END)) {
+      else if (e.ignored) {
+        // Heard, but unusable until the laptop's next HELLO: say so instead of counting it.
+        this.setStatus({ unsyncedAt: Date.now() });
+      } else if (e.frame.dir === 0 && (e.frame.type === FrameType.STMT || e.frame.type === FrameType.END)) {
         // Only a program's own frames start or extend the message on screen. ACK and RPC_RESULT
         // carry the msgId of the phone's own ACTION or call, not a new message.
         this.begin(e.frame.msgId);
@@ -373,6 +376,7 @@ export class Phone {
         this.setStatus({ receiving: null, waitingFor: null, newSessionAt: Date.now() });
       }
       this.set({ session: e.session });
+      this.setStatus({ unsyncedAt: null });
       // Saved at once: after a reload the phone must keep the session, because the laptop does
       // not send HELLO again once it has been answered (SPEC §9, A5).
       this.persist();

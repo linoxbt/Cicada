@@ -11,6 +11,9 @@ export interface Status {
 /** How long "Received …", "New session" and "… could not be received" stay up. */
 export const FLASH_MS = 3000;
 
+/** How long "Hearing the laptop" stays up after the last frame the phone had to ignore. */
+export const UNSYNCED_MS = 6000;
+
 export interface StatusInput {
   now: number;
   /** A message is arriving: statements so far and the count once END has arrived. */
@@ -23,6 +26,11 @@ export interface StatusInput {
   completed: { at: number; bytes: number; ms: number; missing: number } | null;
   /** When the sender started a new session (a reset), if it replaced another one. */
   newSessionAt: number | null;
+  /**
+   * When the phone last heard a laptop frame it had to ignore: it has not heard the laptop's
+   * HELLO for this session yet, so it cannot use what it hears until the next one.
+   */
+  unsyncedAt: number | null;
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -34,6 +42,7 @@ export function statusOf(s: StatusInput): Status {
     const { received, count } = s.receiving;
     return { text: count === null ? `Receiving ${received}` : `Receiving ${received} of ${count}`, tone: "live" };
   }
+  if (s.unsyncedAt !== null && s.now - s.unsyncedAt < UNSYNCED_MS) return { text: "Hearing the laptop, waiting for its start signal", tone: "wait" };
   const recent = (at: number | null) => at !== null && s.now - at < FLASH_MS;
   // The newer of the two flashes wins.
   const c = s.completed;

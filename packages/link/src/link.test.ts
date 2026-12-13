@@ -55,14 +55,40 @@ describe("link over a clean channel", () => {
     h.stop();
   });
 
-  it("sends HELLO once per session", async () => {
+  it("repeats HELLO through the first message, then never again once the phone answers", async () => {
     const h = createHarness();
-    let hellos = 0;
-    h.sender.events.on("frame", (e) => e.direction === "out" && e.frame.type === FrameType.HELLO && hellos++);
+    const hellos: number[] = [0, 0];
+    let message = 0;
+    const sessions: boolean[] = [];
+    h.receiver.events.on("session", (e) => sessions.push(e.reset));
+    h.sender.events.on("frame", (e) => e.direction === "out" && e.frame.type === FrameType.HELLO && hellos[message]!++);
     await h.start();
     await h.deliver(FIRST, false);
+    message = 1;
     await h.deliver(CLINICS, true);
-    expect(hellos).toBe(1);
+    // Opening HELLO, one before every 4th statement, one before END.
+    expect(hellos[0]).toBe(1 + Math.floor((FIRST.length - 1) / 4) + 1);
+    expect(hellos[1]).toBe(0);
+    expect(sessions).toEqual([false]); // repeats of the same session are not news
+    h.stop();
+  });
+
+  it("a phone that missed the opening HELLO still gets the whole message", async () => {
+    const h = createHarness();
+    let first = true;
+    h.toReceiver.drop = (f) => {
+      if (f.type === FrameType.HELLO && first) return !(first = false);
+      return false;
+    };
+    const order: string[] = [];
+    h.sender.events.on("statementSent", (e) => order.push(e.name));
+    await h.start();
+    const c = await h.deliver(FIRST, false);
+    expect(first).toBe(false); // the opening HELLO really was lost
+    expect(c).toMatchObject({ missing: [] });
+    const texts = order.slice(0, FIRST.length).map((n) => FIRST.find((f) => f.name === n)!.text);
+    expect(h.program.base).toBe(applyMessage("", texts, false));
+    expect(h.sender.synced).toBe(true);
     h.stop();
   });
 });
@@ -291,7 +317,7 @@ describe("sessions", () => {
     h.sender.events.on("blocked", (e) => blocked.push(e.session));
     await h.start();
     h.sender.send(FIRST, { patch: false });
-    await h.run(60_000);
+    await h.run(120_000); // the phone can only refuse once the first message ends
     expect(blocked).toHaveLength(1);
     expect(h.sender.blocked).toBe(true);
     expect(h.completions).toHaveLength(0);
