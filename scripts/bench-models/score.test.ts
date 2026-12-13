@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { m2Acceptance, rankModels, renderMarkdown, scoreModel, type BenchRecord } from "./score";
+import { BREVITY_LIMIT, m2Acceptance, rankModels, renderMarkdown, scoreModel, type BenchRecord } from "./score";
 
 function rec(model: string, promptId: number, run: number, over: Partial<BenchRecord> = {}): BenchRecord {
   return {
@@ -38,6 +38,16 @@ describe("scoreModel", () => {
     ]);
     expect(s).toMatchObject({ runs: 2, callFailures: 1, unclean: 2, meanMs: 2000, meanTokensOut: 100 });
     expect(s.errorCodeCounts).toEqual({ "call-failed": 1, "unknown-tool": 1 });
+  });
+
+  it("counts first screens over the brevity limit, but not failed calls", () => {
+    const s = scoreModel("a", [
+      rec("a", 1, 1, { statementCount: BREVITY_LIMIT }),
+      rec("a", 1, 2, { statementCount: BREVITY_LIMIT + 1 }),
+      rec("a", 1, 3, { statementCount: 20, clean: false, errorCodes: ["type-mismatch"] }),
+      rec("a", 1, 4, { statementCount: 30, callOk: false, clean: false }),
+    ]);
+    expect(s.overLong).toBe(2);
   });
 
   it("reports null mean tokens when the backend never sent usage", () => {

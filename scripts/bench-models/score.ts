@@ -5,6 +5,12 @@
 // "Clean" is stricter than the spec's "zero non-warning errors" in one way: a program that calls
 // a tool that doesn't exist is also unclean, because it would fail at runtime (tool-not-found).
 // Acceptance (M2): every prompt clean at least 9 times out of 10.
+// Brevity (SPEC §19): every benchmark prompt is a first turn, so a program over
+// BREVITY_LIMIT statements breaks the prompt's "at most 12 statements" rule. It is counted, not
+// failed: the table shows it so a model that ignores the rule loses on screen time.
+
+/** The prompt rule's cap for a first screen (packages/library promptOptions). */
+export const BREVITY_LIMIT = 12;
 
 export interface BenchRecord {
   model: string;
@@ -44,6 +50,8 @@ export interface ModelScore {
   meanChars: number;
   meanMs: number;
   meanStatements: number;
+  /** Successful calls whose program has more than BREVITY_LIMIT statements. */
+  overLong: number;
   perPrompt: PromptScore[];
   /** Fewest clean runs on any one prompt, as a fraction. */
   worstPromptRate: number;
@@ -77,6 +85,7 @@ export function scoreModel(model: string, records: readonly BenchRecord[]): Mode
     meanChars: mean(mine.map((r) => r.chars)),
     meanMs: mean(mine.filter((r) => r.callOk).map((r) => r.ms)),
     meanStatements: mean(mine.filter((r) => r.callOk).map((r) => r.statementCount)),
+    overLong: mine.filter((r) => r.callOk && r.statementCount > BREVITY_LIMIT).length,
     perPrompt,
     worstPromptRate: perPrompt.length ? Math.min(...perPrompt.map((p) => p.clean / p.runs)) : 0,
     errorCodeCounts,
@@ -114,13 +123,13 @@ export function renderMarkdown(scores: readonly ModelScore[], meta: { date: stri
   const lines = [
     `Run ${meta.date}: ${meta.prompts} prompts × ${meta.runsPerPrompt} runs per model, temperature 0.2, first-turn prompt with tools.`,
     "",
-    "| rank | model | clean | call failures | worst prompt | mean tokens out | mean chars | mean statements | mean ms | M2 |",
-    "|---|---|---|---|---|---|---|---|---|---|",
+    "| rank | model | clean | call failures | worst prompt | mean tokens out | mean chars | mean statements | over 12 | mean ms | M2 |",
+    "|---|---|---|---|---|---|---|---|---|---|---|",
   ];
   ranked.forEach((s, i) => {
     const m2 = m2Acceptance(s); // always judged against all 10 prompts × 10 runs
     lines.push(
-      `| ${i + 1} | \`${s.model}\` | ${s.clean}/${s.runs} | ${s.callFailures} | ${(s.worstPromptRate * 100).toFixed(0)}% | ${fmt(s.meanTokensOut)} | ${fmt(s.meanChars)} | ${fmt(s.meanStatements, 1)} | ${fmt(s.meanMs)} | ${m2.passed ? "pass" : `no: ${m2.reason}`} |`,
+      `| ${i + 1} | \`${s.model}\` | ${s.clean}/${s.runs} | ${s.callFailures} | ${(s.worstPromptRate * 100).toFixed(0)}% | ${fmt(s.meanTokensOut)} | ${fmt(s.meanChars)} | ${fmt(s.meanStatements, 1)} | ${s.overLong} | ${fmt(s.meanMs)} | ${m2.passed ? "pass" : `no: ${m2.reason}`} |`,
     );
   });
   lines.push("", "Unclean runs by cause:", "");

@@ -14,6 +14,17 @@ export const MIC_CONSTRAINTS: MediaStreamConstraints = {
   audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 },
 };
 
+const VOICE_PROCESSING = ["echoCancellation", "noiseSuppression", "autoGainControl"] as const;
+
+/**
+ * The voice-processing flags a browser left on despite MIC_CONSTRAINTS (SPEC §19: "decodes fail
+ * on phone, work on laptop"). Browsers may ignore a constraint silently; the track's settings say
+ * what actually runs. A flag the browser doesn't report is not counted.
+ */
+export function voiceProcessingLeftOn(settings: MediaTrackSettings): string[] {
+  return VOICE_PROCESSING.filter((k) => settings[k] === true);
+}
+
 export class WebAudioIO implements AudioIO {
   readonly ctx: AudioContext;
   private stream: MediaStream | null = null;
@@ -22,7 +33,7 @@ export class WebAudioIO implements AudioIO {
   private sink: GainNode | null = null;
   private readonly playing = new Set<AudioBufferSourceNode>();
   /** The microphone's label and rate once capture runs, for the details sheet and logs. */
-  device: { label: string; sampleRate: number | null } | null = null;
+  device: { label: string; sampleRate: number | null; processing: string[] } | null = null;
 
   /** Create it inside a user gesture: browsers start an AudioContext only then. */
   constructor(ctx?: AudioContext) {
@@ -55,7 +66,8 @@ export class WebAudioIO implements AudioIO {
     this.node = node;
     this.sink = sink;
     const track = stream.getAudioTracks()[0];
-    this.device = { label: track?.label || "microphone", sampleRate: track?.getSettings().sampleRate ?? null };
+    const settings = track?.getSettings() ?? {};
+    this.device = { label: track?.label || "microphone", sampleRate: settings.sampleRate ?? null, processing: voiceProcessingLeftOn(settings) };
   }
 
   play(samples: Float32Array<ArrayBuffer>): Promise<void> {

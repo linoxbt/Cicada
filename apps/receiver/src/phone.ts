@@ -81,7 +81,8 @@ export interface Snapshot {
   /** Audio only: the microphone, its level against the busy threshold (0–1+), and the settings. */
   mic: MicState;
   micLevel: number;
-  audio: { settings: string; device: string | null; sampleRate: number | null; wakeLock: boolean } | null;
+  /** `processing`: voice-processing flags the browser left on (SPEC §19); any one of them can stop decodes. */
+  audio: { settings: string; device: string | null; sampleRate: number | null; wakeLock: boolean; processing: string[] } | null;
   online: boolean;
   /** The channel is busy (someone is transmitting): the live dot. */
   level: boolean;
@@ -147,7 +148,7 @@ export class Phone {
       micLevel: 0,
       audio:
         options.transport === "audio"
-          ? { settings: `${protocolLabel(options.audio.protocol)} · DSS ${options.audio.dss ? "on" : "off"} · ${options.audio.frameMax} B`, device: null, sampleRate: null, wakeLock: false }
+          ? { settings: `${protocolLabel(options.audio.protocol)} · DSS ${options.audio.dss ? "on" : "off"} · ${options.audio.frameMax} B`, device: null, sampleRate: null, wakeLock: false, processing: [] }
           : null,
       online: typeof navigator === "undefined" ? true : navigator.onLine,
       level: false,
@@ -285,7 +286,7 @@ export class Phone {
       this.set({ micLevel: l.threshold > 0 ? l.level / l.threshold : 0 });
     });
     const wakeLock = await a.wake.acquire();
-    this.set({ mic: "on", audio: { ...this.snap.audio!, device: a.io.device?.label ?? null, sampleRate: a.io.sampleRate, wakeLock } });
+    this.set({ mic: "on", audio: { ...this.snap.audio!, device: a.io.device?.label ?? null, sampleRate: a.io.sampleRate, wakeLock, processing: a.io.device?.processing ?? [] } });
   }
 
   stop(): void {

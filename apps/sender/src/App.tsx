@@ -77,6 +77,7 @@ function TopBar({ s, model }: { s: Snapshot; model: SenderConsole }) {
         <span className="muted mono" data-testid="mic">
           <span className={`dot ${s.audio.busy ? "on" : ""}`} style={s.audio.busy ? undefined : { opacity: 0.25 + 0.75 * Math.min(1, s.audio.level) }} /> mic {s.audio.mic}
           {s.audio.sampleRate ? ` · ${s.audio.sampleRate / 1000} kHz` : ""}
+          {s.audio.processing.length > 0 && <span className="warn" title="The browser kept voice processing on; decodes may fail"> · voice processing on</span>}
         </span>
       )}
       {s.health && (

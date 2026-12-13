@@ -15,6 +15,7 @@ body { margin: 0; background: var(--bg); color: var(--text); }
 .mono, .frames, .hud .mono { font-family: ui-monospace, "JetBrains Mono", Menlo, monospace; }
 .muted { color: var(--muted); }
 .error { color: var(--red); margin: 0.4rem 0 0; }
+.warn { color: var(--amber); }
 button, select, textarea, input { font: inherit; }
 button { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 0.45rem 0.9rem; cursor: pointer; }
 button:disabled { opacity: 0.5; cursor: default; }

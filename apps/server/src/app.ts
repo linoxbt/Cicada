@@ -23,6 +23,8 @@ export interface AppDeps {
   /** The model backend: Nebius, or the replay streamer. Null when neither is configured. */
   streamer: ChatStreamer | null;
   model: string;
+  /** Recorded programs for turns the live model fails before writing anything (REPLAY_FALLBACK). */
+  fallback?: ChatStreamer;
   replay: boolean;
   link: LinkConfig;
   senderOrigin?: string;
@@ -95,9 +97,10 @@ export function createApp(deps: AppDeps) {
           streamer: deps.streamer!,
           model: deps.model,
           signal: ac.signal,
+          ...(deps.fallback ? { fallback: deps.fallback } : {}),
           onDelta: (text) => void stream.writeSSE({ event: "delta", data: JSON.stringify({ text }) }),
         });
-        log(`turn ${done.mode} ${done.ms} ms tokens ${done.tokensIn ?? "?"} in / ${done.tokensOut ?? "?"} out`);
+        log(`turn ${done.mode} ${done.ms} ms tokens ${done.tokensIn ?? "?"} in / ${done.tokensOut ?? "?"} out${done.replayed ? ` (replayed: model ${done.replayed.reason})` : ""}`);
         await stream.writeSSE({ event: "done", data: JSON.stringify(done) });
       } catch (err) {
         if (ac.signal.aborted) return;

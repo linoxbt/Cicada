@@ -26,6 +26,11 @@ export function App({ phone }: { phone: Phone }) {
           {s.bytesIn > 0 ? `${s.bytesIn} B received${s.bytes?.jsonRaw ? ` · as JSON ${s.bytes.jsonRaw} B` : ""}` : " "}
         </div>
       </header>
+      {s.mic === "on" && s.audio && s.audio.processing.length > 0 && (
+        <div className="listen-bar warn" role="alert" data-testid="voice-processing">
+          This browser kept voice processing on ({s.audio.processing.join(", ")}), which can stop sound from decoding. Try Chrome, and use the phone's own speaker and mic.
+        </div>
+      )}
       {s.program && phone.needsGesture && s.mic !== "on" && (
         // A screen restored from the last visit hides the empty page's button: offer it here.
         <div className="listen-bar">
@@ -134,6 +139,8 @@ function Details({ s }: { s: Snapshot }) {
                   {s.audio.sampleRate ? ` · ${s.audio.sampleRate / 1000} kHz` : ""}
                   {s.audio.device ? ` · ${s.audio.device}` : ""}
                 </dd>
+                <dt>Voice processing</dt>
+                <dd>{s.mic !== "on" ? "–" : s.audio.processing.length ? `left on: ${s.audio.processing.join(", ")}` : "off"}</dd>
                 <dt>Screen</dt>
                 <dd>{s.mic === "on" ? (s.audio.wakeLock ? "kept on" : "may sleep: keep it awake") : "–"}</dd>
               </>

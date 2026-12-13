@@ -87,7 +87,7 @@ export interface MessageStats {
 export interface Snapshot {
   transport: TransportKind;
   /** Audio: the microphone's state and its band level against the busy threshold (0–1+). */
-  audio: { mic: "starting" | "on" | "failed"; level: number; busy: boolean; sampleRate: number | null; device: string | null } | null;
+  audio: { mic: "starting" | "on" | "failed"; level: number; busy: boolean; sampleRate: number | null; device: string | null; processing: string[] } | null;
   impairment: Impairment;
   /** Rehearsal: the statement whose first transmission will be lost, if armed. */
   loseArmed: string | null;
@@ -300,7 +300,7 @@ export class SenderConsole {
       this.audioIo = io;
       senderTransport = lossy;
       this.transports = [lossy];
-      this.set({ audio: { mic: "starting", level: 0, busy: false, sampleRate: null, device: null } });
+      this.set({ audio: { mic: "starting", level: 0, busy: false, sampleRate: null, device: null, processing: [] } });
       this.watchAudio(transport, io);
     } else if (kind === "loopback") {
       const pair = createLoopbackPair({ mtu, impairment: { ...this.snap.impairment } });
@@ -331,7 +331,7 @@ export class SenderConsole {
     }
     if (kind === "audio" && this.audioIo) {
       const io = this.audioIo;
-      this.set({ audio: this.snap.audio && { ...this.snap.audio, mic: "on", sampleRate: io.sampleRate, device: io.device?.label ?? null } });
+      this.set({ audio: this.snap.audio && { ...this.snap.audio, mic: "on", sampleRate: io.sampleRate, device: io.device?.label ?? null, processing: io.device?.processing ?? [] } });
     }
     this.set({ synced: false, blocked: false, chips: [], frames: [], message: null, mirror: "", phoneBytes: 0 });
   }
@@ -555,13 +555,13 @@ export class SenderConsole {
           }
           pipeline.push((JSON.parse(ev.data) as { text: string }).text);
         } else if (ev.event === "done") {
-          const d = JSON.parse(ev.data) as { mode: string; ms: number; tokensOut: number | null };
+          const d = JSON.parse(ev.data) as { mode: string; ms: number; tokensOut: number | null; replayed?: { reason: string } };
           const result = pipeline ? await pipeline.end() : { msgId: null, sent: [], dropped: [] };
           const m = this.snap.message;
           this.turn(
             "out",
             "",
-            `${d.mode} · ${result.sent.length} stmts${result.dropped.length ? ` · ${result.dropped.length} dropped` : ""} · ${m?.codecBytes ?? 0} B · model ${(d.ms / 1000).toFixed(1)} s`,
+            `${d.mode} · ${result.sent.length} stmts${result.dropped.length ? ` · ${result.dropped.length} dropped` : ""} · ${m?.codecBytes ?? 0} B · ${d.replayed ? `replayed (model ${d.replayed.reason})` : `model ${(d.ms / 1000).toFixed(1)} s`}`,
           );
         } else if (ev.event === "error") {
           const e = JSON.parse(ev.data) as { code: string; message: string };

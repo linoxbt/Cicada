@@ -69,6 +69,30 @@ describe("/api/turn", () => {
     expect(events).toEqual([{ event: "error", data: { code: "model_error", message: "bad request" } }]);
   });
 
+  it("answers from the replay recordings when the model fails before writing, and says so", async () => {
+    const streamer: ChatStreamer = async function* () {
+      throw Object.assign(new Error("credit balance exhausted"), { status: 402 });
+    };
+    const lines: string[] = [];
+    const { app, sessions } = createApp({ streamer, fallback: new Replay({ chunkMs: 0 }).streamer(), model: "x", replay: false, link: LINK, log: (l) => lines.push(l) });
+    const events = await sse(await post(app, "/api/turn", { sessionId: "s", user: { text: "Register a household" } }));
+    expect(events.at(-1)).toMatchObject({ event: "done", data: { mode: "full", replayed: { reason: "model_error" } } });
+    expect(events.at(-1)!.data.program).toContain('CardHeader("Register household"');
+    expect(sessions.get("s").program).toContain("root = ");
+    expect(lines.at(-1)).toContain("replayed: model model_error");
+  });
+
+  it("does not replace a turn that failed after text was already streamed", async () => {
+    const streamer: ChatStreamer = async function* () {
+      yield { text: "root = Stack([hdr])\n" };
+      throw Object.assign(new Error("bad request"), { status: 400 });
+    };
+    const { app } = createApp({ streamer, fallback: new Replay({ chunkMs: 0 }).streamer(), model: "x", replay: false, link: LINK, log: () => {} });
+    const events = await sse(await post(app, "/api/turn", { sessionId: "s", user: { text: "hi" } }));
+    expect(events.at(-1)).toMatchObject({ event: "error" });
+    expect(events.some((e) => e.event === "done")).toBe(false);
+  });
+
   it("refuses bad bodies and a missing model", async () => {
     const { app } = createApp({ streamer: null, model: "", replay: false, link: LINK, log: () => {} });
     expect((await post(app, "/api/turn", { sessionId: "s" })).status).toBe(400);
