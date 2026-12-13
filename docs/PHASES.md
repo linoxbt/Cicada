@@ -294,5 +294,5 @@ Already built in Phase 3: NACK and selective retransmit, the lost-END rule, HELL
 - Have a laptop and an Android phone with Chrome by Dec 18 (see Devices above).
 - Run the physical test matrix (SPEC §16) and the rehearsals on the devices.
 - Record the 1-minute and 2-minute videos, publish the X post, and submit on Burn The Chat.
-- Decision, hosting. Default: sender and receiver are served from the laptop over HTTPS. Alternative: the agent deploys them to Netlify or Vercel.
+- Decision, hosting. Decided (Dec 13): Vercel, project `cicada` in the `linoxbt1` team, built from Git with `pnpm vercel:build`. The laptop route still works for the venue. The owner sets `NEBIUS_API_KEY` in the project's environment variables; until then the hosted server replays the recordings.
 - Decision, stretch S1. Default: skip it.

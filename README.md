@@ -75,6 +75,14 @@ pnpm dev:replay          # the same, with the recorded demo instead of the model
 
 [docs/DEMO.md](docs/DEMO.md) is the full demo script, with the setup checklist and what to do when a step fails. The four `CICADA_*` values in `.env` (protocol, DSS, volume, frame size) set the sound for both apps.
 
+### Hosted on Vercel
+
+The same three apps also run as one Vercel project, on one HTTPS origin: the console at `/`, the phone app at `/phone/`, and the agent server as a streaming function at `/api`. `pnpm vercel:build` writes the Vercel Build Output (`scripts/vercel-build.mjs`), and Vercel runs that same command when it builds from Git.
+
+- Set `NEBIUS_API_KEY` in the Vercel project's environment variables (Settings → Environment Variables, type Sensitive). Until it is set, the hosted server answers every turn from the recordings and the console says replay mode.
+- `NEBIUS_MODEL`, `NEBIUS_BASE_URL` and `REPLAY_FALLBACK` are set on the project; the `CICADA_*` audio values use the defaults unless set there too (they are baked into the phone build).
+- The server keeps sessions in memory, as on the laptop. A cold start between two turns starts a fresh session, the same as pressing **Reset**.
+
 Without devices, everything also runs in the browser and in a simulated room:
 
 ```sh
