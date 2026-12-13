@@ -11,3 +11,6 @@ scripts/audio-spike/e2e/.artifacts/
 apps/*/e2e/.artifacts/
 .DS_Store
 .vitest/
+
+# Vercel: project link and build output (pnpm vercel:build)
+.vercel/
