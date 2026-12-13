@@ -18,7 +18,7 @@ export function App({ model }: { model: SenderConsole }) {
         <Isolines level={level} source={{ x: 0.5, y: 0.42 }} intensity={0.55} levels={10} cell={14} />
       </div>
       <TopBar s={s} model={model} />
-      <section className="col left" aria-labelledby="h-prompt">
+      <section className="col left" aria-label="Prompt and turns">
         <h2 className="label" id="h-prompt">
           <span className="n">01</span> Prompt
         </h2>
@@ -34,7 +34,7 @@ export function App({ model }: { model: SenderConsole }) {
           <span className="label">{s.health ? (s.health.replay ? "Replay mode (DEMO_REPLAY=1)" : `Model ${s.health.model}`) : ""}</span>
         </div>
       </section>
-      <section className="col middle" aria-labelledby="h-mirror">
+      <section className="col middle" aria-label="Mirror panel">
         <h2 className="label" id="h-mirror">
           <span className="n">03</span> Mirror · what the phone gets
         </h2>
@@ -47,7 +47,7 @@ export function App({ model }: { model: SenderConsole }) {
         </div>
         <Strip chips={s.chips} />
       </section>
-      <section className="col right" aria-labelledby="h-air">
+      <section className="col right" aria-label="On the air panel">
         <h2 className="label" id="h-air">
           <span className="n">04</span> On the air
         </h2>
