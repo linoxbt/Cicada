@@ -65,8 +65,8 @@ function TopBar({ s, model }: { s: Snapshot; model: SenderConsole }) {
       <label>
         Transport{" "}
         <select aria-label="Transport" value={s.transport} onChange={(e) => void model.setTransport(e.target.value as TransportKind)}>
-          <option value="audio">sound (speaker and microphone)</option>
-          <option value="loopback">loopback (in this page)</option>
+          <option value="audio">sound (speaker, mic)</option>
+          <option value="loopback">loopback (this page)</option>
           <option value="broadcast">broadcast (other tab)</option>
         </select>
       </label>
@@ -80,7 +80,7 @@ function TopBar({ s, model }: { s: Snapshot; model: SenderConsole }) {
         </span>
       )}
       {s.health && (
-        <span className="muted mono">
+        <span className="muted mono linkcfg" title="Sound settings from .env">
           {s.health.link.protocol} · DSS {s.health.link.dss ? "on" : "off"} · vol {s.health.link.volume} · {s.health.link.frameMax} B frames
         </span>
       )}

@@ -17,6 +17,7 @@
 import {
   type End,
   ErrorCode,
+  FRAME_OVERHEAD,
   FragmentBuffer,
   type Frame,
   FrameType,
@@ -62,7 +63,10 @@ export interface ReceiverEvents extends Record<string, unknown> {
   progress: { msgId: number; received: number; count: number | null };
   /** A NACK round was sent. */
   nack: { msgId: number; missing: number[]; round: number };
-  /** The message is done. `missing` lists statements that never arrived (unknown count: null). */
+  /**
+   * The message is done. `missing` lists statements that never arrived (unknown count: null).
+   * `bytes`: every STMT and END frame of it heard, whole (header and CRC included).
+   */
   complete: { msgId: number; patch: boolean; missing: number[] | null; rounds: number; bytes: number; ms: number };
   /** Program hash check after a gap-free completion. */
   verified: { msgId: number; ok: boolean };
@@ -348,7 +352,7 @@ export class ReceiverLink {
     }
     if (!m) m = this.current = this.newInbound(f.msgId);
     m.lastFrameAt = this.clock.now();
-    m.bytes += f.payload.length;
+    m.bytes += f.payload.length + FRAME_OVERHEAD; // whole frames, as the laptop's "on air" figure counts them
     if (m.asked !== null && (m.asked === "end" ? f.type === FrameType.END : f.type === FrameType.STMT && m.asked.has(f.seq))) {
       m.asked = null;
       m.unanswered = 0;
