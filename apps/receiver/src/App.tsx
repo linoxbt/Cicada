@@ -1,4 +1,5 @@
 import { library } from "@cicada/library";
+import { Isolines } from "@cicada/look";
 import { Renderer } from "@openuidev/react-lang";
 import { useRef, useState, useSyncExternalStore } from "react";
 import type { Phone, Snapshot } from "./phone";
@@ -6,8 +7,10 @@ import type { Phone, Snapshot } from "./phone";
 export function App({ phone }: { phone: Phone }) {
   const s = useSyncExternalStore(phone.subscribe, phone.snapshot);
   const defaults = useRef<Record<string, unknown>>({});
+  // The contours answer the air: full while frames arrive, the mic level while listening.
+  const level = s.level ? 1 : s.mic === "on" ? Math.min(1, s.micLevel) * 0.6 : 0;
   return (
-    <div className="phone">
+    <div className={`phone ${s.level ? "hearing" : ""}`}>
       <header className="bar" aria-live="polite">
         <div className="bar-row">
           <span
@@ -22,7 +25,7 @@ export function App({ phone }: { phone: Phone }) {
           <span className="spacer" />
           {!s.online && <span className="badge">Offline</span>}
         </div>
-        <div className="sub mono" data-testid="bytes">
+        <div className="sub label" data-testid="bytes">
           {s.bytesIn > 0 ? `${s.bytesIn} B received${s.bytes?.jsonRaw ? ` · as JSON ${s.bytes.jsonRaw} B` : ""}` : " "}
         </div>
       </header>
@@ -35,12 +38,12 @@ export function App({ phone }: { phone: Phone }) {
         // A screen restored from the last visit hides the empty page's button: offer it here.
         <div className="listen-bar">
           <span>{s.error ?? "Saved screen. Tap to keep receiving."}</span>
-          <button className="listen" onClick={() => void phone.start()} disabled={s.mic === "starting"} data-testid="listen">
+          <button className="btn primary listen" onClick={() => void phone.start()} disabled={s.mic === "starting"} data-testid="listen">
             {s.mic === "starting" ? "Starting…" : "Start listening"}
           </button>
         </div>
       )}
-      <main className="screen" data-testid="screen">
+      <main className={`screen ${s.program ? "" : "idle"}`} data-testid="screen">
         {s.program ? (
           <Renderer
             library={library}
@@ -56,8 +59,17 @@ export function App({ phone }: { phone: Phone }) {
           />
         ) : (
           <div className="empty">
-            <div className="wordmark">Cicada</div>
-            {phone.needsGesture && s.mic !== "on" ? <Listen phone={phone} s={s} /> : <p>{s.ready ? "Waiting for the laptop. Keep this page open." : "Starting…"}</p>}
+            <Isolines level={level} source={{ x: 0.5, y: 0.08 }} intensity={0.8} levels={9} cell={12} />
+            <div className="empty-body">
+              <div className="label wordmark">
+                Cicada <span className="n">·</span> receiver
+              </div>
+              <h1 className="headline">
+                Interfaces that arrive <em>by sound</em>.
+              </h1>
+              {phone.needsGesture && s.mic !== "on" ? <Listen phone={phone} s={s} /> : <p className="lede">{s.ready ? "Waiting for the laptop. Keep this page open." : "Starting…"}</p>}
+            </div>
+            <Coordinates s={s} />
           </div>
         )}
       </main>
@@ -76,13 +88,24 @@ function Listen({ phone, s }: { phone: Phone; s: Snapshot }) {
   const busy = s.mic === "starting";
   return (
     <>
-      <p>Put the phone near the laptop, screen up. It hears the laptop through the microphone, and answers through the speaker.</p>
-      <button className="listen" onClick={() => void phone.start()} disabled={busy} data-testid="listen">
+      <p className="lede">Put the phone near the laptop, screen up. It hears the laptop through the microphone, and answers through the speaker.</p>
+      <button className="btn primary listen" onClick={() => void phone.start()} disabled={busy} data-testid="listen">
         {busy ? "Starting…" : s.mic === "denied" || s.mic === "failed" ? "Try again" : "Start listening"}
       </button>
-      {s.audio && <p className="sub mono">{s.audio.settings}</p>}
+      {s.audio && <p className="label settings">{s.audio.settings}</p>}
       {s.error && <p className="error">{s.error}</p>}
     </>
+  );
+}
+
+/** What this phone runs, in the console's coordinates style. */
+function Coordinates({ s }: { s: Snapshot }) {
+  return (
+    <footer className="coords label" aria-hidden>
+      {s.versions.library && <span>Library {s.versions.library}</span>}
+      <span>Dictionary {s.versions.dictionary}</span>
+      <span>{s.online ? "Online" : "No network"}</span>
+    </footer>
   );
 }
 
@@ -97,7 +120,7 @@ function CopyLog({ s }: { s: Snapshot }) {
     );
   return (
     <button
-      className="copy"
+      className="btn copy"
       onClick={() =>
         void navigator.clipboard.writeText(log()).then(
           () => setCopied(true),
@@ -114,7 +137,7 @@ function Details({ s }: { s: Snapshot }) {
   const [open, setOpen] = useState(false);
   return (
     <section className={`sheet ${open ? "open" : ""}`}>
-      <button className="sheet-toggle" onClick={() => setOpen(!open)} aria-expanded={open}>
+      <button className="sheet-toggle label" onClick={() => setOpen(!open)} aria-expanded={open}>
         {open ? "▾" : "▴"} Details
       </button>
       {open && (
@@ -126,7 +149,7 @@ function Details({ s }: { s: Snapshot }) {
               </li>
             ))}
           </ul>
-          <dl className="facts mono">
+          <dl className="facts">
             <dt>Transport</dt>
             <dd>{s.transport}</dd>
             {s.audio && (
@@ -177,7 +200,7 @@ function Details({ s }: { s: Snapshot }) {
           </ol>
         </div>
       )}
-      <p className="demo">Demo data</p>
+      <p className="demo label">Demo data</p>
     </section>
   );
 }

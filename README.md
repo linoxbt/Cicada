@@ -131,6 +131,8 @@ The build follows the installed packages over the build spec wherever they disag
 - [ggwave](https://github.com/ggerganov/ggwave) by Georgi Gerganov (MIT): data over sound.
 - Nebius Token Factory: the model.
 - [pako](https://github.com/nodeca/pako) (MIT and Zlib): DEFLATE with a preset dictionary.
+- [Inter](https://rsms.me/inter/) and [Geist Mono](https://vercel.com/font) (both SIL OFL 1.1), bundled with Fontsource so the phone has them offline.
+- Look: taken as a direction from the free "infra isoline" Framer template by Oleksandr Demydov (dark navy, one cyan signal colour, mono labels, contour lines). Nothing of it is copied; the contours are drawn live from the sound level (`packages/look`).
 
 Built for Burn The Chat (Wildcard track). The build spec is [docs/SPEC.md](docs/SPEC.md) and the build plan is [docs/PHASES.md](docs/PHASES.md).
 

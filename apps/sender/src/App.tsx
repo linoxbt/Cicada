@@ -1,49 +1,92 @@
 import { library } from "@cicada/library";
+import { Isolines } from "@cicada/look";
 import { Renderer } from "@openuidev/react-lang";
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Chip, SenderConsole, Snapshot, TransportKind } from "./console";
 
 const fmt = (n: number) => n.toLocaleString("en-US");
 
+/** True while the laptop is putting a statement on the air. */
+const transmitting = (s: Snapshot) => s.chips.some((c) => c.state === "sending") || (s.audio?.busy ?? false);
+
 export function App({ model }: { model: SenderConsole }) {
   const s = useSyncExternalStore(model.subscribe, model.snapshot);
+  const level = transmitting(s) ? 1 : Math.min(0.6, (s.audio?.level ?? 0) * 0.5);
   return (
     <div className="console">
+      <div className="backdrop" aria-hidden>
+        <Isolines level={level} source={{ x: 0.5, y: 0.42 }} intensity={0.55} levels={10} cell={14} />
+      </div>
       <TopBar s={s} model={model} />
-      <section className="col left">
+      <section className="col left" aria-labelledby="h-prompt">
+        <h2 className="label" id="h-prompt">
+          <span className="n">01</span> Prompt
+        </h2>
         <Prompt s={s} model={model} />
+        <h2 className="label">
+          <span className="n">02</span> Turns
+        </h2>
         <TurnLog s={s} />
-        <div className="row">
-          <button onClick={() => void model.reset()} disabled={s.busy}>
+        <div className="row foot">
+          <button className="btn" onClick={() => void model.reset()} disabled={s.busy}>
             Reset
           </button>
-          <span className="muted">{s.health ? (s.health.replay ? "Replay mode (DEMO_REPLAY=1)" : `Model ${s.health.model}`) : ""}</span>
+          <span className="label">{s.health ? (s.health.replay ? "Replay mode (DEMO_REPLAY=1)" : `Model ${s.health.model}`) : ""}</span>
         </div>
       </section>
-      <section className="col middle">
-        <h2>Mirror · what the phone gets</h2>
-        <Mirror s={s} model={model} />
+      <section className="col middle" aria-labelledby="h-mirror">
+        <h2 className="label" id="h-mirror">
+          <span className="n">03</span> Mirror · what the phone gets
+        </h2>
+        <div className="device">
+          <div className="device-bar">
+            <span className={`dot ${transmitting(s) ? "on" : ""}`} />
+            <span className="label">{transmitting(s) ? "Hearing the laptop" : s.mirror ? "Screen" : "Idle"}</span>
+          </div>
+          <Mirror s={s} model={model} />
+        </div>
         <Strip chips={s.chips} />
       </section>
-      <section className="col right">
-        <h2>HUD</h2>
+      <section className="col right" aria-labelledby="h-air">
+        <h2 className="label" id="h-air">
+          <span className="n">04</span> On the air
+        </h2>
         <Hud s={s} />
-        <h2>Frames</h2>
+        <h2 className="label">
+          <span className="n">05</span> Frames
+        </h2>
         <FrameLog s={s} />
         <div className="row">
-          <button onClick={() => model.dropNext(2)}>Drop next 2 frames</button>
+          <button className="btn" onClick={() => model.dropNext(2)}>
+            Drop next 2 frames
+          </button>
           <CopyLog s={s} />
         </div>
         <LoseStatement s={s} model={model} />
       </section>
+      <Coordinates s={s} />
     </div>
+  );
+}
+
+/** The strip along the bottom: what both ends must agree on, like a map's coordinates. */
+function Coordinates({ s }: { s: Snapshot }) {
+  const h = s.health;
+  return (
+    <footer className="coords label">
+      <span>Library {h ? h.libraryHash.slice(0, 8) : "–"}</span>
+      <span>Dictionary {h ? `${h.dictId} · ${h.dictHash.slice(0, 8)}` : "–"}</span>
+      <span>{h ? `${h.link.frameMax} B frames` : ""}</span>
+      <span className="spacer" />
+      <span>{s.message ? `Message ${s.message.msgId} · ${s.message.mode}` : "No message yet"}</span>
+    </footer>
   );
 }
 
 function TopBar({ s, model }: { s: Snapshot; model: SenderConsole }) {
   const i = s.impairment;
   const slider = (key: keyof typeof i, label: string) => (
-    <label className="slider">
+    <label className="slider label">
       {label} {Math.round(i[key] * 100)}%
       <input
         type="range"
@@ -58,11 +101,23 @@ function TopBar({ s, model }: { s: Snapshot; model: SenderConsole }) {
   );
   return (
     <header className="top">
-      <span className="wordmark">Cicada</span>
-      <span className="muted">sender</span>
-      <span className={`pill ${s.synced ? "live" : ""}`}>{s.blocked ? "Version mismatch" : s.synced ? "Phone in sync" : "Waiting for phone"}</span>
-      <span className="spacer" />
-      <label>
+      <div className="brand-row">
+        <span className="wordmark">Cicada</span>
+        <span className="label fig">
+          Fig. 01 — Interfaces over sound
+          {s.health && (
+            <span className="linkcfg" title="Sound settings from .env">
+              {" "}· {s.health.link.protocol} · DSS {s.health.link.dss ? "on" : "off"} · vol {s.health.link.volume} · {s.health.link.frameMax} B frames
+            </span>
+          )}
+        </span>
+        <span className={`pill ${s.blocked ? "bad" : s.synced ? "live" : ""}`}>
+          <span className={`dot ${s.synced && !s.blocked ? "on" : ""}`} />
+          {s.blocked ? "Version mismatch" : s.synced ? "Phone in sync" : "Waiting for phone"}
+        </span>
+      </div>
+      <div className="controls">
+      <label className="label">
         Transport{" "}
         <select aria-label="Transport" value={s.transport} onChange={(e) => void model.setTransport(e.target.value as TransportKind)}>
           <option value="audio">sound (speaker, mic)</option>
@@ -73,18 +128,15 @@ function TopBar({ s, model }: { s: Snapshot; model: SenderConsole }) {
       {slider("loss", "Loss")}
       {s.transport !== "audio" && slider("reorder", "Reorder")}
       {s.transport !== "audio" && slider("duplicate", "Duplicate")}
+      <span className="spacer" />
       {s.audio && (
-        <span className="muted mono" data-testid="mic">
+        <span className="label" data-testid="mic">
           <span className={`dot ${s.audio.busy ? "on" : ""}`} style={s.audio.busy ? undefined : { opacity: 0.25 + 0.75 * Math.min(1, s.audio.level) }} /> mic {s.audio.mic}
           {s.audio.sampleRate ? ` · ${s.audio.sampleRate / 1000} kHz` : ""}
           {s.audio.processing.length > 0 && <span className="warn" title="The browser kept voice processing on; decodes may fail"> · voice processing on</span>}
         </span>
       )}
-      {s.health && (
-        <span className="muted mono linkcfg" title="Sound settings from .env">
-          {s.health.link.protocol} · DSS {s.health.link.dss ? "on" : "off"} · vol {s.health.link.volume} · {s.health.link.frameMax} B frames
-        </span>
-      )}
+      </div>
     </header>
   );
 }
@@ -100,7 +152,7 @@ function Prompt({ s, model }: { s: Snapshot; model: SenderConsole }) {
       }}
     >
       <textarea aria-label="Prompt" value={text} onChange={(e) => setText(e.target.value)} rows={3} />
-      <button type="submit" disabled={s.busy || !s.health?.ok || s.blocked}>
+      <button className="btn primary" type="submit" disabled={s.busy || !s.health?.ok || s.blocked}>
         {s.busy ? "Sending…" : "Send"}
       </button>
       {s.healthError && <p className="error">{s.healthError}</p>}
@@ -142,7 +194,7 @@ function Mirror({ s, model }: { s: Snapshot; model: SenderConsole }) {
           }}
         />
       ) : (
-        <p className="muted">Nothing sent yet.</p>
+        <p className="empty label">Nothing sent yet</p>
       )}
     </div>
   );
@@ -171,8 +223,22 @@ function Hud({ s }: { s: Snapshot }) {
       <span className="mono">{value}</span>
     </div>
   );
+  const readout = (value: string, unit: string, label: string) => (
+    <div className="readout">
+      <div className="value">
+        {value}
+        <span className="unit">{unit}</span>
+      </div>
+      <div className="label">{label}</div>
+    </div>
+  );
   return (
     <div className="hud" data-testid="hud">
+      <div className="readouts">
+        {readout(m ? fmt(m.airBytes) : "–", "B", "On the air")}
+        {readout(elapsed !== null ? elapsed.toFixed(1) : "–", "s", "Elapsed")}
+        {readout(rate !== null ? rate.toFixed(1) : "–", "B/s", "Rate")}
+      </div>
       {row("This message on air", m ? `${fmt(m.airBytes)} B${elapsed !== null ? ` · ${elapsed.toFixed(1)} s` : ""}` : "–")}
       {row("Statements", m ? `${m.statements} (${m.mode})` : "–")}
       {row("OpenUI raw", m ? `${fmt(m.rawBytes)} B` : "–", "raw")}
@@ -195,7 +261,9 @@ function CopyLog({ s }: { s: Snapshot }) {
       1,
     );
   return (
-    <button onClick={() => void navigator.clipboard.writeText(log()).then(() => setCopied(true), () => setCopied(false))}>{copied ? "Copied" : "Copy log"}</button>
+    <button className="btn" onClick={() => void navigator.clipboard.writeText(log()).then(() => setCopied(true), () => setCopied(false))}>
+      {copied ? "Copied" : "Copy log"}
+    </button>
   );
 }
 
@@ -222,11 +290,13 @@ function LoseStatement({ s, model }: { s: Snapshot; model: SenderConsole }) {
         model.loseStatement(s.loseArmed ? null : name);
       }}
     >
-      <label className="muted">
+      <label className="label">
         Lose statement{" "}
         <input className="mono" aria-label="Statement to lose" value={name} onChange={(e) => setName(e.target.value)} size={6} disabled={s.loseArmed !== null} />
       </label>
-      <button type="submit">{s.loseArmed ? `Armed: ${s.loseArmed} (disarm)` : "Arm"}</button>
+      <button className="btn" type="submit">
+        {s.loseArmed ? `Armed: ${s.loseArmed} (disarm)` : "Arm"}
+      </button>
     </form>
   );
 }

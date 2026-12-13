@@ -1,72 +1,131 @@
-:root {
-  --bg: #0e1110;
-  --panel: #151a18;
-  --line: #26302c;
-  --text: #ecefe9;
-  --muted: #8d978f;
-  --green: #7bd389;
-  --amber: #f2b84b;
-  --red: #ef6f6c;
-  color-scheme: dark;
-  font-family: Inter, system-ui, sans-serif;
+/*
+ * The phone: the generated screen first, everything else out of its way.
+ * Tokens, fonts, labels, chips and buttons come from @cicada/look (look.css); the generated
+ * screen itself is OpenUI's dark theme with the same tokens (look/theme.ts).
+ */
+
+.phone { min-height: 100dvh; display: flex; flex-direction: column; max-width: 560px; margin: 0 auto; position: relative; }
+
+/* Status bar: one line of state, one line of bytes. A thin signal rule glows while hearing. */
+.bar {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--bg-glass);
+  backdrop-filter: blur(8px);
+  padding: calc(0.75rem + env(safe-area-inset-top)) 1.1rem 0.6rem;
+  border-bottom: 1px solid var(--line);
 }
-* { box-sizing: border-box; }
-html, body { margin: 0; background: var(--bg); color: var(--text); }
-.mono { font-family: ui-monospace, "JetBrains Mono", Menlo, monospace; }
-.phone { min-height: 100dvh; display: flex; flex-direction: column; max-width: 560px; margin: 0 auto; }
-
-.bar { position: sticky; top: 0; z-index: 2; background: var(--bg); padding: calc(0.7rem + env(safe-area-inset-top)) 1rem 0.5rem; border-bottom: 1px solid var(--line); }
-.bar-row { display: flex; align-items: center; gap: 0.55rem; }
-.dot { width: 0.6rem; height: 0.6rem; border-radius: 50%; background: var(--line); transition: background 0.15s; }
-.dot.on { background: var(--green); box-shadow: 0 0 0.6rem var(--green); }
-.status { font-weight: 600; animation: fade 0.35s ease-out; }
-.status.live, .status.done { color: var(--green); }
-.status.wait { color: var(--amber); }
-.status.warn { color: var(--red); }
+.bar::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--signal), transparent);
+  opacity: 0;
+  transition: opacity 0.3s;
+}
+.phone.hearing .bar::after { opacity: 1; animation: breathe 0.9s ease-in-out infinite alternate; }
+.bar-row { display: flex; align-items: center; gap: 0.6rem; }
+.status { font-weight: 500; letter-spacing: -0.01em; animation: fade 0.35s ease-out; }
+.status.live, .status.done { color: var(--signal-soft); }
+.status.wait { color: var(--wait); }
+.status.warn { color: var(--fail); }
 .spacer { flex: 1; }
-.badge { border: 1px solid var(--amber); color: var(--amber); border-radius: 999px; padding: 0.1rem 0.55rem; font-size: 0.8rem; }
-.sub { color: var(--muted); font-size: 0.8rem; margin-top: 0.15rem; }
-@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+.badge {
+  font-family: var(--mono);
+  font-size: 0.625rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  border: 1px solid rgba(242, 193, 78, 0.55);
+  color: var(--wait);
+  border-radius: 999px;
+  padding: 0.15rem 0.55rem;
+}
+.sub { margin-top: 0.3rem; color: var(--dim); min-height: 1em; }
 
-/* The generated UI keeps the OpenUI default theme; only the shell is styled. */
-.screen { flex: 1; background: #fff; color: #111; padding: 1.25rem 1rem; }
-.empty { color: #555; text-align: center; padding: 25vh 1.5rem 0; }
-.empty p { max-width: 22rem; margin: 0.75rem auto; color: var(--muted); }
-.listen { margin: 1rem auto 0.5rem; display: block; font: inherit; font-weight: 600; font-size: 1.05rem; padding: 0.85rem 1.75rem; border-radius: 999px; border: 0; background: var(--accent, #1d6b4f); color: #fff; cursor: pointer; }
-.listen:disabled { opacity: 0.6; cursor: default; }
-.wordmark { font-size: 1.6rem; font-weight: 700; letter-spacing: 0.04em; color: #111; }
+/* The generated screen. OpenUI draws it; the shell only gives it room. */
+.screen { flex: 1; padding: 1.25rem 1.1rem 1.5rem; position: relative; }
+.screen.idle { padding: 0; display: flex; }
 
-.sheet { border-top: 1px solid var(--line); padding: 0.4rem 1rem calc(0.6rem + env(safe-area-inset-bottom)); }
-.sheet-toggle { background: none; border: 0; color: var(--text); font: inherit; padding: 0.3rem 0; cursor: pointer; }
-.sheet-body { display: flex; flex-direction: column; gap: 0.6rem; padding: 0.4rem 0; }
+/* Before anything arrives: contours that move with the mic, and one plain instruction. */
+.empty { position: relative; flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+.empty::before {
+  /* Fade the contours out behind the text so it stays readable. */
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: radial-gradient(120% 70% at 50% 72%, var(--bg) 30%, transparent 75%);
+  pointer-events: none;
+}
+.empty-body { position: relative; z-index: 2; margin-top: auto; padding: 0 1.5rem 2rem; }
+.wordmark { color: var(--text); letter-spacing: 0.32em; margin-bottom: 1.1rem; }
+.empty .headline { font-size: clamp(2.3rem, 11vw, 3.1rem); margin-bottom: 1.2rem; }
+.lede { color: var(--muted); max-width: 24rem; margin: 0 0 1.4rem; line-height: 1.5; }
+.listen { font-size: 0.78rem; padding: 0.95rem 1.6rem; }
+.settings { margin: 1rem 0 0; color: var(--dim); }
+.empty .error { margin: 0.8rem 0 0; font-size: 0.85rem; }
+
+.coords {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.2rem;
+  padding: 0.9rem 1.5rem;
+  border-top: 1px solid var(--line);
+  color: var(--dim);
+  font-size: 0.625rem;
+}
+
+/* Shown above a screen restored from the last visit, or when voice processing stayed on. */
+.listen-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.6rem 1.1rem;
+  background: var(--bg-raised);
+  border-bottom: 1px solid var(--line);
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.listen-bar .listen { margin-left: auto; padding: 0.55rem 1rem; font-size: 0.68rem; white-space: nowrap; }
+.listen-bar.warn { color: var(--wait); }
+
+/* Details: a sheet of facts in the console's vocabulary. */
+.sheet { border-top: 1px solid var(--line); background: var(--bg-raised); padding: 0.5rem 1.1rem calc(0.7rem + env(safe-area-inset-bottom)); }
+.sheet-toggle { background: none; border: 0; padding: 0.35rem 0; cursor: pointer; color: var(--text); }
+.sheet-body { display: flex; flex-direction: column; gap: 0.8rem; padding: 0.5rem 0; }
 .strip { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 0.3rem; }
-.chip { border: 1px solid var(--line); border-radius: 6px; padding: 0.15rem 0.4rem; font-family: ui-monospace, monospace; font-size: 0.78rem; }
-.chip.arrived { color: var(--green); border-color: var(--green); animation: pulse 0.6s ease-out; }
-.chip.asked { color: var(--amber); border-color: var(--amber); }
-.chip.missing { color: var(--red); border-color: var(--red); text-decoration: line-through; }
-@keyframes pulse { from { background: rgba(123, 211, 137, 0.35); } to { background: transparent; } }
-.facts { display: grid; grid-template-columns: auto 1fr; gap: 0.15rem 0.8rem; margin: 0; font-size: 0.78rem; }
-.facts dt { color: var(--muted); }
-.facts dd { margin: 0; }
-.frames { list-style: none; padding: 0; margin: 0; font-size: 0.72rem; max-height: 30vh; overflow: auto; }
-.frames .out { color: var(--amber); }
-.error { color: var(--red); margin: 0; font-size: 0.85rem; }
-.demo { color: var(--muted); font-size: 0.75rem; margin: 0.2rem 0 0; }
-.copy { font: inherit; font-size: 0.8rem; background: none; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 0.3rem 0.7rem; margin: 0.5rem 0; cursor: pointer; }
-.listen-bar { display: flex; align-items: center; gap: 0.75rem; padding: 0.5rem 1rem; background: var(--panel); border-bottom: 1px solid var(--line); font-size: 0.9rem; color: var(--muted); }
-.listen-bar .listen { margin: 0 0 0 auto; padding: 0.45rem 1.1rem; font-size: 0.95rem; background: var(--green); color: var(--bg); }
-.listen-bar.warn { color: var(--amber); }
+.facts { display: grid; grid-template-columns: auto 1fr; gap: 0.3rem 1rem; margin: 0; font-size: 0.78rem; }
+.facts dt { font-family: var(--mono); font-size: 0.625rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--dim); align-self: center; }
+.facts dd { margin: 0; font-family: var(--mono); font-variant-numeric: tabular-nums; color: var(--text); }
+.frames { list-style: none; padding: 0; margin: 0; font-size: 0.7rem; max-height: 30vh; overflow: auto; color: var(--muted); }
+.frames .in { color: var(--text); }
+.frames .out { color: var(--signal-soft); }
+.sheet .error { margin: 0; font-size: 0.85rem; }
+.copy { align-self: flex-start; }
+.demo { margin: 0.25rem 0 0; color: var(--dim); font-size: 0.6rem; }
 
 .toast {
   position: fixed;
   left: 50%;
   bottom: 5.5rem;
   transform: translateX(-50%);
-  background: #1b211f;
-  color: #f2f4f3;
-  border: 1px solid #2c3532;
+  z-index: 4;
+  background: var(--bg-raised);
+  color: var(--text);
+  border: 1px solid rgba(0, 229, 255, 0.45);
+  box-shadow: 0 0 1.5rem rgba(0, 229, 255, 0.12);
   border-radius: 999px;
-  padding: 0.5rem 1rem;
-  font-size: 0.9rem;
+  padding: 0.55rem 1.1rem;
+  font-size: 0.88rem;
   animation: fade 0.2s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .phone.hearing .bar::after { animation: none; }
 }

@@ -1,6 +1,9 @@
 import "@cicada/library/devtools-off";
 import "@openuidev/react-ui/components.css";
+import "@cicada/look/look.css";
 import "./styles.css";
+import { openuiDark } from "@cicada/look";
+import { ThemeProvider } from "@openuidev/react-ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
@@ -11,6 +14,8 @@ const phone = new Phone(optionsFromUrl(location.search, __CICADA_AUDIO__));
 if (!phone.needsGesture) void phone.start();
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App phone={phone} />
+    <ThemeProvider mode="dark" darkTheme={openuiDark}>
+      <App phone={phone} />
+    </ThemeProvider>
   </StrictMode>,
 );

@@ -14,6 +14,7 @@
     "@cicada/bench": "workspace:*",
     "@cicada/library": "workspace:*",
     "@cicada/link": "workspace:*",
+    "@cicada/look": "workspace:*",
     "@cicada/protocol": "workspace:*",
     "@cicada/transport": "workspace:*",
     "@cicada/transport-audio": "workspace:*",

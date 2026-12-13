@@ -1,0 +1,113 @@
+/*
+ * Cicada's look, shared by the console and the phone.
+ *
+ * Direction: an instrument panel for a signal crossing a flooded map. Near-black navy, one cyan
+ * signal colour, hairline rules, small upper-case mono labels for anything technical, and
+ * contour lines (isolines.ts) that are drawn from the live sound level. Taken as a direction
+ * from the "infra isoline" Framer template; nothing of it is copied.
+ *
+ * The fonts are bundled, not fetched: the phone opens in airplane mode.
+ */
+@import "@fontsource-variable/inter/index.css";
+@import "@fontsource-variable/inter/wght-italic.css";
+@import "@fontsource-variable/geist-mono/index.css";
+
+:root {
+  --bg: #090b10;
+  --bg-raised: #0d1117;
+  --bg-glass: rgba(9, 11, 16, 0.72);
+  --line: rgba(238, 244, 246, 0.08);
+  --line-strong: rgba(238, 244, 246, 0.16);
+  --text: #eef4f6;
+  --muted: #8a98a3;
+  --dim: #56626c;
+  --signal: #00e5ff;
+  --signal-soft: #8ceaff;
+  --signal-glow: rgba(0, 229, 255, 0.35);
+  --wait: #f2c14e;
+  --fail: #ff6b6b;
+  --sans: "Inter Variable", Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: "Geist Mono Variable", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color-scheme: dark;
+  font-family: var(--sans);
+  font-feature-settings: "cv11", "ss01";
+  -webkit-font-smoothing: antialiased;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); }
+button, select, textarea, input { font: inherit; color: inherit; }
+
+/* Small upper-case mono: section labels, units, settings, anything a machine reports. */
+.label, .mono-caps {
+  font-family: var(--mono);
+  font-size: 0.6875rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.label .n { color: var(--signal); }
+.mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.muted { color: var(--muted); }
+.dim { color: var(--dim); }
+.accent { color: var(--signal); }
+.warn { color: var(--wait); }
+.error { color: var(--fail); }
+.hair { border: 1px solid var(--line); }
+
+/* A headline with one italic, signal-coloured word: "Interfaces that arrive *by sound*." */
+.headline { font-weight: 300; letter-spacing: -0.035em; line-height: 1.02; margin: 0; }
+.headline em { font-style: italic; font-weight: 300; color: var(--signal-soft); letter-spacing: -0.045em; padding-right: 0.06em; }
+
+/* The live dot: dim when quiet, cyan and glowing when sound is on the air. */
+.dot { display: inline-block; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--dim); vertical-align: middle; transition: background 0.15s, box-shadow 0.15s, opacity 0.1s; }
+.dot.on { background: var(--signal); box-shadow: 0 0 0.7rem var(--signal-glow); opacity: 1; }
+
+/* Buttons: hairline by default; .primary is the one action that matters on a screen. */
+.btn {
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  background: transparent;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  padding: 0.55rem 1rem;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+.btn:hover:not(:disabled) { border-color: var(--signal); color: var(--signal-soft); }
+.btn:disabled { opacity: 0.4; cursor: default; }
+.btn.primary { background: var(--signal); border-color: var(--signal); color: #031015; font-weight: 600; }
+.btn.primary:hover:not(:disabled) { background: var(--signal-soft); color: #031015; }
+
+/* Statement chips: the same states on both screens. */
+.chip {
+  display: inline-flex;
+  gap: 0.35rem;
+  align-items: baseline;
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  padding: 0.15rem 0.45rem;
+  color: var(--muted);
+}
+.chip .state { font-size: 0.6rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--dim); }
+.chip.sending { color: var(--text); border-color: var(--signal); animation: breathe 0.8s ease-in-out infinite alternate; }
+.chip.sent { color: var(--text); }
+.chip.acked, .chip.arrived { color: var(--signal-soft); border-color: rgba(0, 229, 255, 0.45); }
+.chip.arrived { animation: land 0.7s ease-out; }
+.chip.resent, .chip.fixing, .chip.asked { color: var(--wait); border-color: rgba(242, 193, 78, 0.5); }
+.chip.dropped, .chip.missing { color: var(--fail); border-color: rgba(255, 107, 107, 0.5); text-decoration: line-through; }
+
+@keyframes breathe { from { opacity: 0.5; } to { opacity: 1; } }
+@keyframes land { from { background: rgba(0, 229, 255, 0.3); } to { background: transparent; } }
+@keyframes fade { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
+
+/* The isoline canvas fills its positioned parent and never takes a click. */
+.isolines { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; display: block; }
+
+@media (prefers-reduced-motion: reduce) {
+  .chip.sending, .chip.arrived { animation: none; }
+}

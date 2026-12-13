@@ -284,6 +284,12 @@ Already built in Phase 3: NACK and selective retransmit, the lost-END rule, HELL
 
 **Exit.** Five consecutive full demo runs with no restart and no crash. Submission accepted; post live.
 
+**Status (Dec 13).**
+- Done: screen polish, the §19 hardening (replay fallback when the model fails, brevity check in the model benchmark, voice-processing warning), five consecutive demo runs in the browser (BENCHMARKS §12), README to the §18 outline, `docs/SUBMISSION.md`, and the physical matrix sheet (BENCHMARKS §13, not run).
+- Visual identity: both screens now share `packages/look`, taken as a direction from the free "infra isoline" Framer template (dark navy, one cyan signal colour, upper-case mono labels, contour lines). The contours are drawn live from the sound level: they ripple out from the speaker on the console and from the top of the phone while it hears the laptop. The generated screens use OpenUI's dark theme with the same tokens. New dependencies: `@fontsource-variable/inter` and `@fontsource-variable/geist-mono` (SIL OFL 1.1), bundled so the phone has them offline.
+- `pnpm dev` and `pnpm dev:replay` start the server, the console and the phone app together (`scripts/dev.mjs`).
+- Waiting on the owner: replay files from real Nebius runs and the held-out benchmark (credits), the physical matrix and rehearsals (devices), the videos and the submission.
+
 **Owner**
 - Have a laptop and an Android phone with Chrome by Dec 18 (see Devices above).
 - Run the physical test matrix (SPEC §16) and the rehearsals on the devices.
