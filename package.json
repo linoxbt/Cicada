@@ -29,6 +29,8 @@
     "dict:build": "tsx scripts/build-dict.ts",
     "dict:freeze": "tsx scripts/build-dict.ts --freeze",
     "bench:link": "tsx scripts/bench-link.ts",
+    "dev": "node scripts/dev.mjs",
+    "dev:replay": "node scripts/dev.mjs --replay",
     "server": "pnpm --filter @cicada/server dev",
     "server:replay": "pnpm --filter @cicada/server replay",
     "sender": "pnpm --filter @cicada/sender dev",
