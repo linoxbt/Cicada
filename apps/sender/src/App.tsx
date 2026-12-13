@@ -18,7 +18,7 @@ export function App({ model }: { model: SenderConsole }) {
         <Isolines level={level} source={{ x: 0.5, y: 0.42 }} intensity={0.55} levels={10} cell={14} />
       </div>
       <TopBar s={s} model={model} />
-      <section className="col left" aria-label="Prompt and turns">
+      <section className="col left" aria-label="Compose">
         <h2 className="label" id="h-prompt">
           <span className="n">01</span> Prompt
         </h2>
