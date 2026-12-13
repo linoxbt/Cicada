@@ -27,7 +27,7 @@ The four `CICADA_*` lines in `.env` choose the sound settings: protocol, DSS, vo
 3. Find the laptop's address on the Wi-Fi (for example `192.168.1.20`). On the phone, open `https://<that address>:5173/phone/` and accept the certificate warning.
 4. On the phone, tap **Start listening** and allow the microphone. The status bar says "Listening". The dot next to it flickers when someone talks near the phone.
 5. Optional: put the phone in airplane mode now. The page keeps working.
-6. On the laptop, choose **sound (speaker and microphone)** in the Transport menu and allow the microphone. The top bar shows `mic on` and the settings, which must match the phone's (Details sheet, "Audio").
+6. On the laptop, choose **sound (speaker, mic)** in the Transport menu and allow the microphone. The top bar shows `mic on` and the settings, which must match the phone's (Details sheet, "Audio").
 7. Set the laptop's volume to about 80%. Put the phone flat on the table, screen up, 1 m from the laptop.
 8. On the laptop, press **Send** with the default prompt. Keep the room quiet for about a minute.
 9. Watch the phone. The header appears first, then the form fills in, field by field. The status bar ends with "Received N bytes in T s". The laptop's top bar turns to "Phone in sync" when the phone's ACK arrives.

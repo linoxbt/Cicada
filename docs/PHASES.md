@@ -189,7 +189,7 @@ Found along the way:
   - `AudioTransport` with a playback queue, `WebAudioIO` (AudioWorklet capture, microphone processing off), the screen wake lock, and the settings from `.env` (A12)
 - `SharedAir`: a simulated medium on the virtual clock. Its tests run the transport over a perfect wire; `pnpm gate:c` runs it through the room model (speakers, microphones, reverberation, noise, clock drift between the devices), with both devices hearing each other and themselves.
 - Both apps on sound:
-  - The console has a "sound (speaker and microphone)" transport, a microphone indicator, the link settings line and a "Copy log" button.
+  - The console has a "sound (speaker, mic)" transport, a microphone indicator, the link settings line and a "Copy log" button.
   - The phone uses sound by default. It starts on the "Start listening" tap, shows the microphone level, holds the wake lock and has "Copy log". `?transport=broadcast` keeps the Gate B setup.
 - Integration test 4, promoted: Chromium plays the phone a recording of the real first screen through a fake microphone, and the phone renders it (`pnpm test:e2e`, project `phone-sound`).
 - `docs/GATE_C.md`: the checklist for the run on real devices.

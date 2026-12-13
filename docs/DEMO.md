@@ -37,7 +37,7 @@ The phone app has the four `CICADA_*` sound settings built in. **If `.env` chang
    pnpm sender
    ```
    `pnpm server` needs the Nebius key and credits (Phase 1). Until then, rehearse with `server:replay`: it sends the three reference programs of this script.
-2. Open `https://localhost:5173`. In the Transport menu choose **sound (speaker and microphone)** and allow the microphone.
+2. Open `https://localhost:5173`. In the Transport menu choose **sound (speaker, mic)** and allow the microphone.
 3. Press **Reset**. It starts a new session and restarts the demo data, so the household is H-0042 again.
 4. Laptop volume about 80%. Phone flat on the table, screen up, 1 m from the laptop's speaker, airplane mode on, the Cicada app open and listening.
 

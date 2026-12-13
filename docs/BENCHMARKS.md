@@ -749,3 +749,19 @@ Reading the results:
 - **Identical copies fail identically (A16).** Before A16, 4 of 8 trials stopped: a tool call or its answer, sent again byte for byte, failed every time, in a room where the frames around it got through. After the encoding switch, one trial in eight still stopped: the phone missed all 16 copies of one END frame. With a copy number in END's `seq`, the second copy got through. In a fixed room, a frame's sound meets the same echoes and dead spots every time, so repeating it changes nothing; changing its bytes does. Real rooms have standing waves too, so this is expected over the air as well.
 - **Register with frames lost and duplicated (integration 3) found a sender bug.** When the laptop heard a NACK twice, it ran a whole extra resend round, and it kept running resend rounds already queued after the phone's ACK. Meanwhile the phone's tool call waited for a quiet channel, and its 45 s timeout ran out. Measured on the link alone (the phone loses 30% of what it hears, the laptop hears half of all frames twice, Register right after the first screen is ACKed, 100 seeds): 93 of 100 calls succeeded before A16 and 88 of 100 with it, median 15–17 s. With the fix (a NACK copy heard twice is answered once, since A16's copy number tells a repeat from an echo, and an ACK cancels the message's resends), 100 of 100, median 4.0 s. The browser test had passed once before by luck.
 - **This is a model, not the air.** The run on real devices (`docs/DEMO.md`) is still needed.
+
+## 13. Physical test matrix (SPEC §16)
+
+To be filled in on the real devices, after Gate A has fixed the settings in `.env`. Each row is the first screen sent from the console with **sound** as the transport, three times in a row; take the numbers from the console's HUD ("This message on air", "Effective rate") and the phone's status line. Success % is the share of statement frames the phone heard the first time: the console's frame log shows which statements were resent.
+
+Not run yet: no devices were available to the build (PHASES, Phase 7 Owner). The simulated room's version of each row is in §9.
+
+| Distance | Room | Volume | Success % (first pass) | Effective B/s | Full-screen time | Notes | Status |
+|---|---|---|---|---|---|---|---|
+| 0.5 m | quiet | 25 | | | | | not run |
+| 1 m | quiet | 25 | | | | | not run |
+| 2 m | quiet | 35 | | | | | not run |
+| 1 m | background talk | 35 | | | | | not run |
+| 1 m | phone screen locked | 25 | | | | The phone's Details sheet must say "Screen: kept on", and the screen must still arrive | not run |
+
+Also record, once per device pair: the laptop and phone models, the browser versions, the phone's capture rate (Details sheet, "Microphone"), and its "Voice processing" line, which must read "off".

@@ -48,7 +48,13 @@ export default defineConfig({
     {
       name: "gate-b",
       testMatch: ["apps/**/e2e/**/*.spec.ts"],
-      testIgnore: ["**/sound.spec.ts", "**/offline.spec.ts"],
+      testIgnore: ["**/sound.spec.ts", "**/offline.spec.ts", "**/soak.spec.ts"],
+      use: { ...devices["Desktop Chrome"], baseURL: `http://localhost:${GATE_B.sender}` },
+    },
+    {
+      // Phase 7 exit: five demo runs in a row. Only with --project soak (pnpm test:soak).
+      name: "soak",
+      testMatch: ["apps/receiver/e2e/soak.spec.ts"],
       use: { ...devices["Desktop Chrome"], baseURL: `http://localhost:${GATE_B.sender}` },
     },
     {
