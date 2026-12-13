@@ -750,6 +750,23 @@ Reading the results:
 - **Register with frames lost and duplicated (integration 3) found a sender bug.** When the laptop heard a NACK twice, it ran a whole extra resend round, and it kept running resend rounds already queued after the phone's ACK. Meanwhile the phone's tool call waited for a quiet channel, and its 45 s timeout ran out. Measured on the link alone (the phone loses 30% of what it hears, the laptop hears half of all frames twice, Register right after the first screen is ACKed, 100 seeds): 93 of 100 calls succeeded before A16 and 88 of 100 with it, median 15–17 s. With the fix (a NACK copy heard twice is answered once, since A16's copy number tells a repeat from an echo, and an ACK cancels the message's resends), 100 of 100, median 4.0 s. The browser test had passed once before by luck.
 - **This is a model, not the air.** The run on real devices (`docs/DEMO.md`) is still needed.
 
+## 12. Demo soak (Phase 7)
+
+`pnpm test:soak` (`apps/receiver/e2e/soak.spec.ts`) runs the demo script of `docs/DEMO.md` five times in a row, in one console tab and one phone tab that stay open throughout, with the replay server. Between runs only the console's **Reset** is pressed, as between takes on the day. Each run is the Gate D browser test: the first screen, the typed form, Register, the clinics patch, and the children patch with `fCh` lost once. Each must end with every statement acknowledged, the HUDs equal to `pnpm bench`, exactly one household on the server, and no page error.
+
+**Phase 7 exit (browser): PASS** on Dec 13: 5 of 5 runs, 117 s each, 9.9 min in all, no page errors.
+
+| Run | Time | JS heap after the run |
+|---|---|---|
+| 1 | 117 s | 39.6 MB |
+| 2 | 117 s | 39.6 MB |
+| 3 | 117 s | 39.6 MB |
+| 4 | 117 s | 39.6 MB |
+| 5 | 117 s | 39.6 MB |
+
+- The heap figure is Chrome's `performance.memory`. Both tabs report the same number, because they share one renderer process, and it does not grow from run to run.
+- Same caveat as §8: the frames travel between tabs with their real airtime, not as sound. The air is covered by the simulated Gates C and D (§9, §11) and, once devices exist, by §13.
+
 ## 13. Physical test matrix (SPEC §16)
 
 To be filled in on the real devices, after Gate A has fixed the settings in `.env`. Each row is the first screen sent from the console with **sound** as the transport, three times in a row; take the numbers from the console's HUD ("This message on air", "Effective rate") and the phone's status line. Success % is the share of statement frames the phone heard the first time: the console's frame log shows which statements were resent.
