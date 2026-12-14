@@ -1,14 +1,14 @@
-# Cicada wire protocol v1
+# Cicada wire protocol v2
 
 This is the reference for `packages/protocol`: every byte that goes over the air between the laptop (sender) and the phone (receiver). SPEC §9 and §10 define it. This document describes what the code does, including details the spec leaves open, and the byte examples in it are checked by `packages/protocol/src/protocol-doc.test.ts`.
 
 ## Frames
 
-Every transmission is one frame: a 5-byte header, a payload, then a 1-byte CRC. A frame is at most `frameMax` bytes. `frameMax` is configured on the sender (`CICADA_FRAME_MAX`, 120 from the simulated Gate A) and announced in HELLO. The encoder refuses anything longer, because ggwave would send it without complaint. The hard ceiling is 140 bytes, ggwave's variable-length limit.
+Every transmission is one frame: a 6-byte header, a payload, then a 1-byte CRC. Version 2 (A18) added byte 5, `peer`, so many phones can share one channel; version 1 frames are rejected. A frame is at most `frameMax` bytes. `frameMax` is configured on the sender (`CICADA_FRAME_MAX`, 120 from the simulated Gate A) and announced in HELLO. The encoder refuses anything longer, because ggwave would send it without complaint. The hard ceiling is 140 bytes, ggwave's variable-length limit.
 
 | Byte | Bits | Field | Values |
 |---|---|---|---|
-| 0 | 7–6 | `ver` | `01` |
+| 0 | 7–6 | `ver` | `10` |
 | 0 | 5 | `dir` | 0 sender → receiver, 1 receiver → sender |
 | 0 | 4–0 | `type` | see below |
 | 1 | | `session` | random, non-zero, chosen by the sender |
@@ -18,17 +18,18 @@ Every transmission is one frame: a 5-byte header, a payload, then a 1-byte CRC. 
 | 4 | 6–5 | `codec` | 0 raw, 1 codec A, 2 codec B (not built), 3 invalid |
 | 4 | 4 | `last` | 1 on the final fragment |
 | 4 | 3–0 | `frag` | fragment index 0–15 |
-| 5 … n−2 | | payload | up to `frameMax − 6` bytes |
+| 5 | | `peer` | sender → receiver: 0 every phone, 1–254 one phone. Receiver → sender: the sending phone's own address, 1–254. 255 is never valid |
+| 6 … n−2 | | payload | up to `frameMax − 7` bytes |
 | n−1 | | CRC-8 | poly 0x07, init 0, no reflection, no final XOR (CRC-8/SMBUS), over bytes 0 to n−2 |
 
 ### Types and directions
 
 | Code | Type | Direction | Payload |
 |---|---|---|---|
-| 0x01 | HELLO | S→R | `libHash[4] dictId[1] dictHash[4] protocolId[1] frameMax[1]` (11 B) |
-| 0x02 | HELLO_ACK | R→S | HELLO's fields echoed, then `ok[1]` (12 B) |
+| 0x01 | HELLO | S→R | `libHash[4] dictId[1] dictHash[4] protocolId[1] frameMax[1] phones[1]` (12 B) |
+| 0x02 | HELLO_ACK | R→S | HELLO's 12 bytes echoed, `ok[1]`, then the phone's `nonce[4]` (17 B) |
 | 0x03 | STMT | S→R | one statement, or one fragment of it |
-| 0x04 | END | S→R | `count[1] mode[1] programHash[4]` (6 B) |
+| 0x04 | END | S→R | `count[1] mode[1] programHash[4] phones[1]` (7 B) |
 | 0x05 | ACK | both | empty |
 | 0x06 | NACK | R→S | missing-statement bitmap; empty means "resend END" |
 | 0x10 | ACTION | R→S | codec A JSON `{t,m,c,f}` |
@@ -40,13 +41,13 @@ Every transmission is one frame: a 5-byte header, a payload, then a 1-byte CRC. 
 
 ### Decoding
 
-`parseFrame` checks, in order, length (at least 6 bytes, at most `frameMax`), CRC, version, codec ≠ 3, a known type and the direction. It returns the reason for a rejection (`short`, `long`, `crc`, `version`, `codec`, `type`, `direction`) for the frame log. `decodeFrame` is the spec's signature: the frame, or `null`. The payload is copied, so the receive buffer can be reused.
+`parseFrame` checks, in order, length (at least 7 bytes, at most `frameMax`), CRC, version, codec ≠ 3, a known type, the direction and the peer (0 or 255 from a phone, 255 from the laptop). It returns the reason for a rejection (`short`, `long`, `crc`, `version`, `codec`, `type`, `direction`, `peer`) for the frame log. `decodeFrame` is the spec's signature: the frame, or `null`. The payload is copied, so the receive buffer can be reused.
 
 The CRC catches every single-bit error (tested over random frames). It lets about 1 in 256 random corruptions through. The program hash in END catches those for statements.
 
 ### Fragmentation
 
-A payload larger than `frameMax − 6` is split into chunks of exactly that size. Each chunk has the same header, with `frag` 0, 1, … and `last` on the final one. More than 16 fragments is error 0x04 ("statement too large"). An empty payload is one empty frame.
+A payload larger than `frameMax − 7` is split into chunks of exactly that size. Each chunk has the same header, with `frag` 0, 1, … and `last` on the final one. More than 16 fragments is error 0x04 ("statement too large"). An empty payload is one empty frame.
 
 `FragmentBuffer` reassembles one `(session, dir, type, msgId, seq)` in any arrival order. It ignores duplicates and returns the payload exactly once, as soon as every fragment up to `last` is present. A fragment that contradicts the known `last`, or arrives in the other encoding (A16), restarts collection from that fragment.
 
@@ -54,6 +55,8 @@ A payload larger than `frameMax − 6` is split into chunks of exactly that size
 
 - **HELLO / HELLO_ACK.** `libHash` is the first 4 bytes of the library hash, and `dictHash` the first 4 bytes of `dict-v1.sha256`. The receiver compares only the library and the dictionary. A library mismatch is reported before a dictionary mismatch. `protocolId` and `frameMax` are echoed.
 - **END.** `count` is at most 255, so seq values run 0–254. `mode` is 0 for a full program, 1 for a patch.
+- **`phones`** (HELLO and END, A18): how many phones may answer this frame at once, so each spreads its reply over that many slots (see "Many phones"). 0 reads as 1.
+- **ERROR 0x06, ADDRESS_TAKEN** (A18): the text is the 8 hex digits of the nonce of the phone that must pick a new address.
 - **NACK bitmap.** `ceil(count / 8)` bytes. Statement *i* is bit `i & 7` of byte `i >> 3`, least significant bit first.
 
 <!-- frame:nack -->
@@ -130,9 +133,36 @@ Held-out programs never feed the dictionary. `pnpm dict:build --check` and a uni
 - **Session.** The sender picks a random non-zero byte at start and a different one on Reset. Until a HELLO_ACK with `ok = 1` arrives for the current session, the sender sends HELLO (msgId 0) before each message, again before every 4th statement, and once more before END (messages of more than one statement). HELLO_ACK `ok = 0` blocks the sender. The repeats exist because the receiver drops every frame of a session it has not adopted: with a single HELLO, a phone that missed it (a cough, or "Start listening" tapped a moment late) heard the whole message and kept none of it, and the laptop never heard from the phone (seen on a real phone on Dec 13). With the repeats such a phone loses at most the statements before the next HELLO and asks for them after END. The phone reports a session (`session` event) only when it is new, not on each repeat, and says "Hearing the laptop, waiting for its start signal" while it drops frames of an unknown session. On the first message this costs one 17-byte frame per four statements: the simulated first screen at 1 m went from 56 s to 63.5 s. Once the session is confirmed it costs nothing.
 - **Receiver.** With no session, the receiver accepts only HELLO. A valid HELLO is acknowledged, and its session adopted. A HELLO with a different session from the current one is a reset (`reset: true`). A mismatching HELLO is answered with `ok = 0` and the error code, and the current session is kept. The phone saves the session byte with the base program and the form state (an OpenUI stored message in `localStorage`, `apps/receiver/src/persist.ts`), and saves it as soon as the session is adopted, not only when a message completes: the sender stops sending HELLO once it is answered, so a phone that forgot its session would never sync again. A saved state from another build (a different library hash) is dropped. Frames from another session, and each side's own echo (its own `dir`), are dropped.
 - **Message ids.** Each side counts its own messages 1–255, wrapping to 1. Replies (ACK, NACK, HELLO_ACK, RPC_RESULT) carry the msgId of the message they answer, with the replier's `dir`. So a frame's type says whose counter its msgId belongs to (`msgIdOwner`), and `isReplyTo` matches a reply by type, direction and msgId.
-- **Call ids.** The receiver allocates 0–255 per session, wrapping. The server's call key is `"<session>:<msgId>:<callId>"`. `CallCache` runs each key's work once and gives duplicate calls the same result, even while the first run is still pending.
+- **Call ids.** The receiver allocates 0–255 per session, wrapping. The server's call key is `"<session>:<peer>:<msgId>:<callId>"`: two phones' calls with the same msgId and call id are different calls (A18). `CallCache` runs each key's work once and gives duplicate calls the same result, even while the first run is still pending.
 
 Any in-session receiver frame (an ACK, a NACK, an RPC_CALL) also marks the sender synced: a lost HELLO_ACK must not make the sender repeat HELLO forever.
+
+## Many phones (A18)
+
+Every phone has an **address**, 1–254, and a random 4-byte **nonce**. Both are picked at random the first time the phone page runs, and kept in `localStorage` (`cicada.phone.id`), apart from the saved screen. The address goes in byte 5 of everything the phone sends; the nonce goes in its HELLO_ACK.
+
+- **Addressing.** The laptop sends to every phone (`peer` 0) or to one (its address). A phone drops a frame addressed to another phone (`other-peer` in its log) without counting it or showing "Hearing the laptop". A tap is answered to the phone that tapped: its ACTION, the tool calls and the patch that follows are all addressed to it, and the server keeps that phone's own conversation (forked from the room's on first use; turns sent to every phone are copied into each fork).
+- **Roster.** The laptop learns phones from their HELLO_ACKs and any other in-session frame. Two phones that picked the same address are told apart by their nonces: the laptop answers the newcomer with ERROR ADDRESS_TAKEN carrying the newcomer's nonce, and that phone moves to a new random address and answers again. A phone that does not answer two messages in a row is "away": the laptop stops waiting for it until it is heard again.
+- **Reply slots.** A HELLO or END to every phone says how many may answer (`phones`). Each phone waits a random whole number of slots (0 to `phones − 1`, `replySlotMs` 2.5 s over sound) before its reply, so replies rarely collide. With one phone there is no wait and no random draw, so a single phone behaves exactly as in v1.
+- **When a message is done.** The laptop listens for `ackWindowMs + (n − 1) × replySlotMs` after END and stops as soon as every phone it is owed by has answered. It resends the union of what the phones asked for, as many copies as the worst phone's NACK round needs; END goes to the one phone left when only one is. Phones that stay silent get END probes; then they are marked missed. A message is done when every phone still present has ACKed it.
+- **Roll call.** "Find phones" on the console sends a HELLO to every phone with `phones` = roster + 2, so new phones answer in spread slots. On Wi-Fi and Bluetooth the laptop does this every 3 s while idle (`beaconMs`); over sound it costs air time and stays manual. A message to every phone when two or more are known also opens with a HELLO, so a phone that missed the last one rejoins.
+- **Late joiners.** A phone that joins after the first screen has nothing to apply patches to: the console sends it the room's whole program, addressed to it, once.
+
+Measured on simulated sound (20 seeds each, first screen): 1 phone at 30% loss 20/20 complete, mean 104 s; 2 phones 19/20, 158 s; 3 phones 20/20, 205 s; 5 phones at 20% loss 20/20, 218 s.
+
+## Nearby links: Wi-Fi and Bluetooth (A18)
+
+The same frames, in the same protocol, also travel over two faster links. Both go through a **hub** in the laptop's server process (`apps/server/src/hub.ts`), so the console has one "nearby" link for both:
+
+```
+console ──WebSocket /api/link?role=laptop── hub ──┬── WebSocket ?role=phone ── Wi-Fi phones
+                                                  └── GATT bridge (ble.ts) ──── Bluetooth phones
+```
+
+- **Wi-Fi.** One binary WebSocket message is one frame. The hub passes the laptop's frames to every phone and each phone's to the laptop, and never reads them: addressing, recovery and version checks are the link's, as over sound. It caps a message at 256 bytes, a room at 64 phones and a connection at 200 frames a second, and drops connections that stop answering pings. Phones on the laptop's Wi-Fi network or hotspot open `https://<laptop>:5173/phone/?transport=wifi` (the console shows the address and a QR code); the console's dev server proxies `/api` with WebSockets to the server.
+- **Bluetooth LE.** The laptop is a GATT peripheral named "Cicada" with service `6c0e0001-5c1a-4c1d-9a0e-c1cada000001`: a notify characteristic (`…0002`) carries the laptop's frames, a write characteristic (`…0003`) carries the phones'. Every frame is cut into chunks of at most 20 bytes, the smallest GATT payload: byte 0 is `first` (bit 7), `last` (bit 6) and a 6-bit chunk counter; byte 1 is a stream id, random per phone, so the laptop can separate two phones writing at once; then up to 18 bytes of the frame. A chunk out of turn drops its frame, and the link recovers it. The phone uses Web Bluetooth (Chrome on Android and desktop; not Safari) and reconnects to the same laptop by itself after a drop.
+- **Timing.** Both links use `FAST_TIMING`: no frame gap or guard, a 1.5 s ACK window, 30 ms idle, 40 ms reply slots. In the browser test, two Wi-Fi phones had the first screen within seconds of Send, model replay included; on the in-process test the link alone took 0.12 s for three phones (against about a minute of air time over sound).
+- **Not on Vercel.** A serverless function cannot hold sockets or a radio. `/api/health` reports `local.wifi`, `local.bluetooth`, the LAN addresses and connected phones, and the hosted console says the nearby link needs the laptop's own server.
 
 ## Link engines and recovery (A13)
 

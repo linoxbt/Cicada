@@ -1,6 +1,6 @@
 # Cicada build phases
 
-This file splits [SPEC.md](SPEC.md) into eight phases, 0 to 7. They follow the build plan in SPEC §17 and the rules in §20. Each phase ends at a gate: the next phase starts only after the gate passes, or after the owner decides what to do about a failure. Gates A and C are hard stops: if either fails, stop and ask (§20 rule 13).
+This file splits [SPEC.md](SPEC.md) into eight phases, 0 to 7, plus Phase 8, added on Dec 14 at the owner's request. They follow the build plan in SPEC §17 and the rules in §20. Each phase ends at a gate: the next phase starts only after the gate passes, or after the owner decides what to do about a failure. Gates A and C are hard stops: if either fails, stop and ask (§20 rule 13).
 
 **Owner tasks.** Every task that needs the owner sits inside its phase, under "Owner". The agent does not ask for these in chat. Hands-on tasks (accounts, devices, recordings) are done by the owner when the phase reaches them. Every decision has a **default**: the agent builds the default unless the owner writes otherwise, so no phase waits on an answer.
 
@@ -16,6 +16,7 @@ This file splits [SPEC.md](SPEC.md) into eight phases, 0 to 7. They follow the b
 | 5 | Recovery, sessions and byte HUD | Dec 16 | M7 (over air), M10 | NACK recovery over air; dictionary v1 frozen |
 | 6 | Return path, patches and offline PWA | Dec 17 | M8, M9, M11 | **D** |
 | 7 | Hardening and submission | Dec 18–19 (Dec 20 buffer) | Demo acceptance | Three clean rehearsals; submission live |
+| 8 | Many phones, Wi-Fi and Bluetooth | Dec 14 | A18 | Every phone gets the screen; each tap answered on its own phone; all earlier gates still pass |
 
 ---
 
@@ -296,3 +297,31 @@ Already built in Phase 3: NACK and selective retransmit, the lost-END rule, HELL
 - Record the 1-minute and 2-minute videos, publish the X post, and submit on Burn The Chat.
 - Decision, hosting. Decided (Dec 13): Vercel, project `cicada` in the `linoxbt1` team, built from Git with `pnpm vercel:build`. The laptop route still works for the venue. The owner sets `NEBIUS_API_KEY` in the project's environment variables; until then the hosted server replays the recordings.
 - Decision, stretch S1. Default: skip it.
+
+## Phase 8: Many phones, Wi-Fi and Bluetooth
+
+**Goal.** One laptop serves a room of phones, by sound, Wi-Fi or Bluetooth. Asked for by the owner on Dec 14 ("add per-phone addressing so many phones work and build the connect by WiFi and Bluetooth"). Spec amendment A18.
+
+**Deliverables**
+- Protocol v2: the `peer` byte, `phones` in HELLO and END, the nonce in HELLO_ACK, ERROR ADDRESS_TAKEN (`packages/protocol`, `docs/PROTOCOL.md`).
+- Link engines for many phones: roster, reply slots, per-phone NACK merging, missed phones, roll call (`packages/link`, `room.ts` for simulated rooms).
+- Server: a conversation per phone, forked from the room's; a hub at `/api/link` for Wi-Fi; a Bluetooth GATT bridge behind `CICADA_BLE=1` (`apps/server/src/hub.ts`, `ble.ts`).
+- Console: a roster with "Find phones", a "nearby" link with a QR code to join. Phone: its own address, "Use Bluetooth instead", `?transport=wifi`.
+
+**Exit.** Several phones get the same screen; one phone's tap is answered on that phone only; Gates B, C and D and the earlier browser tests still pass.
+
+**Status (Dec 14).**
+- Built and tested on simulated sound, in-process and in real browsers:
+  - Simulated sound, first screen, 20 seeds each: 1 phone at 30% loss 20/20 (104 s mean); 2 phones 19/20 (158 s); 3 phones 20/20 (205 s); 5 phones at 20% loss 20/20 (218 s). Replies spread over 2.5 s slots, so each extra phone costs time.
+  - In-process (`apps/server/src/nearby.test.ts`): a real HTTP server and hub, two Wi-Fi phones and one Bluetooth phone through a fake radio; all three had the first screen in 0.12 s, and each tap reached the laptop with its own address.
+  - Browser (`apps/receiver/e2e/nearby.spec.ts`): the console on "nearby" and two phones in separate browser profiles over Wi-Fi; both had the first screen in seconds, and one phone's Register brought the clinic table to that phone only while the other kept its own typed name.
+- Not tested: Bluetooth on a real radio (this environment has none; the bridge is tested against a fake bleno and a fake Web Bluetooth), and Wi-Fi between real handsets.
+- New dependencies: `ws` 8.23.2 and `@types/ws` (the hub), `qrcode-generator` 2.0.4 (the join code, MIT, no dependencies). Optional and not installed: `@stoprocent/bleno` (Bluetooth on the laptop, a native module).
+
+**Owner**
+- Decision, Bluetooth driver. Default: not a dependency. Bluetooth needs a native module that must compile on the laptop, and most demo runs won't use it. To turn it on: `pnpm --filter @cicada/server add @stoprocent/bleno`, then `CICADA_BLE=1 pnpm dev`. On Linux the server needs permission to use the adapter (`sudo setcap cap_net_raw+eip $(eval readlink -f $(which node))`); on macOS, allow Bluetooth for the terminal.
+- Decision, several Bluetooth phones at once. Default: supported in the code, not promised. Whether one laptop accepts several Bluetooth phones at a time depends on its Bluetooth stack; Wi-Fi has no such limit (64 phones per room by default).
+- Decision, which link the demo uses. Default: sound. The entry is "interfaces over sound"; Wi-Fi and Bluetooth are shown as "the same bytes, on whatever link is there".
+- Hands-on, when devices are available: two phones on the laptop's hotspot (scan the console's code), then one phone by Bluetooth (`CICADA_BLE=1`).
+- Known limit: the hosted site (Vercel) has no hub. Wi-Fi and Bluetooth need the laptop to run `pnpm dev`; the phone app installed from the hosted site can still use Bluetooth to such a laptop with airplane mode on and Bluetooth turned on.
+

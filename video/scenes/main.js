@@ -200,7 +200,7 @@ function build() {
   scene(
     "how",
     `<div class="card code">${PROGRAM.map((l) => `<div class="ln" data-len="${l.length}"><span class="sz">${l.length} B</span>${hiLine(l)}</div>`).join("")}</div>
-     <div class="frame-diag"><div class="hd">HEADER 5 B</div><div class="pl">PAYLOAD · ONE STATEMENT, COMPRESSED</div><div class="crc">CRC 1 B</div></div>
+     <div class="frame-diag"><div class="hd">HEADER 6 B</div><div class="pl">PAYLOAD · ONE STATEMENT, COMPRESSED</div><div class="crc">CRC 1 B</div></div>
      <div class="frame-cap label"><span>ONE FRAME</span><span><b>≤ 120 B</b></span></div>
      <div class="fstream">${[17, 24, 59, 12, 12, 12, 13, 73, 87, 62, 35, 93, 77, 49, 12].map((n, i) => `<div class="fr" style="width:${n * 0.9 + 52}px"><span>${i === 0 ? "HELLO" : i === 14 ? "END" : "STMT"}</span><b>${n} B</b></div>`).join("")}</div>
      <div class="fstream-cap label">THE FIRST SCREEN · <b>14 STATEMENTS · 14 FRAMES</b> · REAL SIZES FROM THE LIVE RUN</div>

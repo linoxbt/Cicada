@@ -70,3 +70,13 @@ The phone app has the four `CICADA_*` sound settings built in. **If `.env` chang
 - **The clinic table never appears:** the laptop didn't hear the tap. Its turn log shows every tap it heard, as `< ACTION …`.
 - **"1 card could not be received":** the NACK rounds ran out. Send the follow-up again; the phone keeps everything else.
 - See also "If something is off" in `docs/GATE_C.md`.
+
+## Optional: a room of phones, by Wi-Fi or Bluetooth (A18)
+
+The main demo is one phone over sound. To show that the same bytes run on any link, after it:
+
+1. **Wi-Fi.** On the console, choose **nearby (Wi-Fi + Bluetooth)** in the Transport menu, then **Reset**. Turn on the laptop's hotspot (or put the laptop and the phones on one Wi-Fi network). Each phone scans the QR code in **05 Phones**, accepts the self-signed certificate once, and shows "Connected over Wi-Fi". Press **Find phones**; every phone appears in the roster with its own number.
+2. Press **Send**. Every phone shows the screen within seconds. Fill a name on one phone and tap **Register**: the clinic table appears on that phone only.
+3. **Bluetooth** (only if the server was started with `CICADA_BLE=1`, see `docs/PHASES.md` Phase 8). On a phone with the installed app, airplane mode on and Bluetooth on: tap **Use Bluetooth instead**, pick "Cicada". It joins the same roster as the Wi-Fi phones.
+
+Wi-Fi and Bluetooth need the laptop's own server (`pnpm dev`); the hosted site has no hub.
