@@ -66,4 +66,12 @@ describe("statusOf", () => {
   it("an arriving message wins over the unsynced notice", () => {
     expect(statusOf({ ...idle, unsyncedAt: idle.now, receiving: { received: 2, count: null } }).text).toBe("Receiving 2");
   });
+
+  it("A18: names the nearby link, and says when it is down", () => {
+    expect(statusOf({ ...idle, link: { via: "over Wi-Fi", state: "open" } })).toEqual({ text: "Connected over Wi-Fi", tone: "idle" });
+    expect(statusOf({ ...idle, link: { via: "by Bluetooth", state: "connecting" } })).toEqual({ text: "Connecting by Bluetooth…", tone: "wait" });
+    expect(statusOf({ ...idle, link: { via: "over Wi-Fi", state: "closed" } }).text).toBe("Lost the laptop, reconnecting over Wi-Fi…");
+    // A message arriving over a live link shows as it does over sound.
+    expect(statusOf({ ...idle, link: { via: "over Wi-Fi", state: "open" }, receiving: { received: 3, count: 14 } }).text).toBe("Receiving 3 of 14");
+  });
 });

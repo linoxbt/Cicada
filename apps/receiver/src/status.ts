@@ -31,11 +31,14 @@ export interface StatusInput {
    * HELLO for this session yet, so it cannot use what it hears until the next one.
    */
   unsyncedAt: number | null;
+  /** A18: Wi-Fi or Bluetooth, and whether its connection is up. Null over sound. */
+  link?: { via: string; state: "connecting" | "open" | "closed" } | null;
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 export function statusOf(s: StatusInput): Status {
+  if (s.link && s.link.state !== "open") return { text: s.link.state === "connecting" ? `Connecting ${s.link.via}…` : `Lost the laptop, reconnecting ${s.link.via}…`, tone: "wait" };
   if (s.sending !== null) return { text: `Sending ${plural(s.sending, "byte", "bytes")}`, tone: "live" };
   if (s.waitingFor !== null && s.waitingFor > 0) return { text: `Waiting for ${plural(s.waitingFor, "card", "cards")}`, tone: "wait" };
   if (s.receiving) {
@@ -51,6 +54,7 @@ export function statusOf(s: StatusInput): Status {
     return { text: `Received ${c.bytes} bytes in ${Math.max(1, Math.round(c.ms / 1000))} s`, tone: "done" };
   }
   if (recent(s.newSessionAt)) return { text: "New session", tone: "done" };
+  if (s.link) return { text: `Connected ${s.link.via}`, tone: "idle" };
   return { text: "Listening", tone: "idle" };
 }
 

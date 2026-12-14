@@ -21,7 +21,7 @@ export default defineConfig({
     strictPort: true,
     host: true,
     proxy: {
-      "/api": { target: `http://127.0.0.1:${process.env.PORT || 8787}`, changeOrigin: false },
+      "/api": { target: `http://127.0.0.1:${process.env.PORT || 8787}`, ws: true, changeOrigin: false },
       "/phone": { target: receiver, ws: true, secure: false, changeOrigin: false },
     },
   },

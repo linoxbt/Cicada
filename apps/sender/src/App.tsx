@@ -1,4 +1,5 @@
 import { library } from "@cicada/library";
+import qrcode from "qrcode-generator";
 import { Isolines } from "@cicada/look";
 import { Renderer } from "@openuidev/react-lang";
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -76,6 +77,8 @@ export function App({ model }: { model: SenderConsole }) {
 /** A18: every phone heard in this session, and a roll call for ones that started late. */
 function Roster({ s, model }: { s: Snapshot; model: SenderConsole }) {
   return (
+    <>
+      {s.nearby && <Nearby n={s.nearby} />}
     <div className="roster" data-testid="roster">
       {s.phones.length === 0 && <span className="label">No phone has answered yet</span>}
       {s.phones.map((p) => (
@@ -89,6 +92,60 @@ function Roster({ s, model }: { s: Snapshot; model: SenderConsole }) {
         Find phones
       </button>
     </div>
+    </>
+  );
+}
+
+/** A18: how phones join the nearby link: scan the code (Wi-Fi), or pick "Cicada" (Bluetooth). */
+function Nearby({ n }: { n: NonNullable<Snapshot["nearby"]> }) {
+  const url = n.joinUrls[0];
+  const bt = n.bluetooth === "on" ? "on, advertising as Cicada" : n.bluetooth === "off" ? "adapter off" : n.bluetooth === "unavailable" ? "unavailable (see the server log)" : "not started (CICADA_BLE=1)";
+  return (
+    <div className="nearby" data-testid="nearby">
+      {url ? <QrCode text={url} /> : <div className="qr empty label">No LAN address</div>}
+      <div className="nearby-body">
+        <div className="label">
+          <span className={`dot ${n.socket === "open" ? "on" : ""}`} /> Hub {n.socket}
+        </div>
+        <p>
+          <strong>Wi-Fi.</strong> On the same network, or the laptop's hotspot, phones scan the code or open:
+        </p>
+        {n.joinUrls.length > 0 ? (
+          n.joinUrls.map((u) => (
+            <code key={u} className="join-url" data-testid="join-url">
+              {u}
+            </code>
+          ))
+        ) : (
+          <p className="warn">The laptop has no LAN address: join a Wi-Fi network or start a hotspot.</p>
+        )}
+        <p>
+          <strong>Bluetooth.</strong> {bt}. Phones tap <em>Use Bluetooth instead</em> and pick Cicada.
+        </p>
+        <p className="label">
+          Connected: {n.connected.wifi} Wi-Fi · {n.connected.bluetooth} Bluetooth
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/** A QR code drawn as one SVG path from the encoder's modules (no innerHTML). */
+function QrCode({ text }: { text: string }) {
+  const { d, size } = useMemo(() => {
+    const qr = qrcode(0, "M");
+    qr.addData(text);
+    qr.make();
+    const n = qr.getModuleCount();
+    let path = "";
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) path += `M${c + 2} ${r + 2}h1v1h-1z`;
+    return { d: path, size: n + 4 };
+  }, [text]);
+  return (
+    <svg className="qr" viewBox={`0 0 ${size} ${size}`} role="img" aria-label={`QR code for ${text}`} shapeRendering="crispEdges">
+      <rect width={size} height={size} fill="#f4f7f8" />
+      <path d={d} fill="#05080c" />
+    </svg>
   );
 }
 
@@ -127,8 +184,8 @@ function TopBar({ s, model }: { s: Snapshot; model: SenderConsole }) {
       <div className="brand-row">
         <span className="wordmark">Cicada</span>
         <span className="label fig">
-          Fig. 01 — Interfaces over sound
-          {s.health && (
+          {s.transport === "nearby" ? "Fig. 01 — Interfaces over Wi-Fi and Bluetooth" : "Fig. 01 — Interfaces over sound"}
+          {s.health && s.transport !== "nearby" && (
             <span className="linkcfg" title="Sound settings from .env">
               {" "}· {s.health.link.protocol} · DSS {s.health.link.dss ? "on" : "off"} · vol {s.health.link.volume} · {s.health.link.frameMax} B frames
             </span>
@@ -146,6 +203,7 @@ function TopBar({ s, model }: { s: Snapshot; model: SenderConsole }) {
           <option value="audio">sound (speaker, mic)</option>
           <option value="loopback">loopback (this page)</option>
           <option value="broadcast">broadcast (other tab)</option>
+          <option value="nearby">nearby (Wi-Fi + Bluetooth)</option>
         </select>
       </label>
       {slider("loss", "Loss")}

@@ -169,3 +169,12 @@ input.mono {
   color: var(--signal-soft);
 }
 .phone-tag.away { color: var(--wait); }
+
+/* A18: joining the nearby link. */
+.nearby { display: flex; gap: 1.2rem; align-items: flex-start; padding: 0.9rem 0 1rem; border-bottom: 1px solid var(--line); }
+.nearby .qr { width: 132px; height: 132px; flex: none; border-radius: 6px; }
+.nearby .qr.empty { display: grid; place-items: center; border: 1px dashed var(--line-strong); }
+.nearby-body { display: grid; gap: 0.45rem; font-size: 0.82rem; color: var(--muted); }
+.nearby-body p { margin: 0; }
+.nearby-body strong { color: var(--ink, #e8eef1); font-weight: 600; }
+.join-url { font-family: var(--mono); font-size: 0.74rem; color: var(--signal-soft); word-break: break-all; }

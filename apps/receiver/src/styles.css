@@ -129,3 +129,8 @@
 @media (prefers-reduced-motion: reduce) {
   .phone.hearing .bar::after { animation: none; }
 }
+
+/* A18: sound or Bluetooth. The second choice is quiet: sound stays the headline. */
+.start-buttons { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; }
+.listen-bar .start-buttons { margin-left: auto; }
+.btn.ghost { background: transparent; border-color: transparent; color: var(--muted, #8a93a6); font-size: 0.7rem; text-decoration: underline; text-underline-offset: 3px; }

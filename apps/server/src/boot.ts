@@ -5,7 +5,7 @@
 // as the venue fallback (SPEC §8).
 
 import { audioConfigFrom } from "@cicada/transport-audio/config";
-import { createApp, type LinkConfig } from "./app";
+import { type AppDeps, createApp, type LinkConfig } from "./app";
 import { createNebiusClient, nebiusStreamer, type ChatStreamer } from "./model";
 import { Replay } from "./replay";
 
@@ -18,6 +18,8 @@ export interface BootOptions {
    * every such turn as replay.
    */
   replayWhenNoModel?: boolean;
+  /** A18: the Wi-Fi hub and Bluetooth state, when this process runs them (main.ts). */
+  local?: AppDeps["local"];
 }
 
 export interface Booted {
@@ -52,6 +54,6 @@ export function boot(env: NodeJS.ProcessEnv, opts: BootOptions = {}): Booted {
 
   // Invalid CICADA_* values stop the server: the phone would run other settings and hear nothing.
   const link: LinkConfig = audioConfigFrom(env);
-  const { app } = createApp({ streamer, model, replay, link, ...(fallback ? { fallback } : {}), ...(env.CICADA_SENDER_ORIGIN ? { senderOrigin: env.CICADA_SENDER_ORIGIN } : {}) });
+  const { app } = createApp({ streamer, model, replay, link, ...(fallback ? { fallback } : {}), ...(env.CICADA_SENDER_ORIGIN ? { senderOrigin: env.CICADA_SENDER_ORIGIN } : {}), ...(opts.local ? { local: opts.local } : {}) });
   return { app, model, replay };
 }

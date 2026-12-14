@@ -17,6 +17,7 @@
 import { measureMessage } from "@cicada/bench";
 import { READ_ONLY_TOOLS, TOOL_NAMES, trimToolResult } from "@cicada/library/tools";
 import {
+  FAST_TIMING,
   type PhoneActionEvent,
   ReceiverLink,
   ReceiverProgram,
@@ -29,7 +30,7 @@ import {
   travels,
 } from "@cicada/link";
 import { ALL_PHONES, type Frame, FrameType, frameTypeName, hash4FromHex, minify, splitStatements } from "@cicada/protocol";
-import { BroadcastChannelTransport, Impairer, type Impairment, type Transport, createLoopbackPair, realClock } from "@cicada/transport";
+import { BroadcastChannelTransport, Impairer, type Impairment, type SocketState, type Transport, WebSocketTransport, createLoopbackPair, hubUrl, realClock } from "@cicada/transport";
 import type { AudioTransport } from "@cicada/transport-audio";
 import type { AudioConfig } from "@cicada/transport-audio/config";
 import { protocolId } from "@cicada/transport-audio/protocols";
@@ -38,7 +39,8 @@ import { TurnPipeline } from "./pipeline";
 import { readSse } from "./sse";
 import { type StatementError, stateDefaults } from "./validate";
 
-export type TransportKind = "audio" | "loopback" | "broadcast";
+/** A18: "nearby" is the laptop's hub, carrying Wi-Fi and Bluetooth phones alike. */
+export type TransportKind = "audio" | "loopback" | "broadcast" | "nearby";
 export type ChipState = "queued" | "fixing" | "sending" | "sent" | "acked" | "resent" | "dropped";
 
 export interface Chip {
@@ -88,6 +90,32 @@ export interface Health {
   dictId: number;
   dictHash: string;
   link: AudioConfig;
+  /** A18: absent from older servers. */
+  local?: {
+    wifi: boolean;
+    addresses: string[];
+    bluetooth: "on" | "off" | "unavailable" | null;
+    connected: { wifi: number; bluetooth: number };
+  };
+}
+
+/** A18: the nearby link's state, and the address phones open to join it. */
+export interface NearbyState {
+  socket: SocketState;
+  joinUrls: string[];
+  bluetooth: "on" | "off" | "unavailable" | null;
+  connected: { wifi: number; bluetooth: number };
+}
+
+/**
+ * The page phones open to join over Wi-Fi: this console's own host, or, when the console is
+ * open on localhost, each of the laptop's LAN addresses on the same port.
+ */
+export function joinUrls(page: { protocol: string; hostname: string; host: string; port: string }, addresses: string[]): string[] {
+  const path = "/phone/?transport=wifi";
+  const local = page.hostname === "localhost" || page.hostname === "127.0.0.1" || page.hostname === "[::1]";
+  if (!local) return [`${page.protocol}//${page.host}${path}`];
+  return addresses.map((a) => `${page.protocol}//${a}${page.port ? `:${page.port}` : ""}${path}`);
 }
 
 export interface MessageStats {
@@ -118,6 +146,8 @@ export interface Snapshot {
   blocked: boolean;
   /** A18: the phones heard in this session. */
   phones: PhoneEntry[];
+  /** A18: the nearby link (Wi-Fi and Bluetooth through the laptop's hub), when chosen. */
+  nearby: NearbyState | null;
   turns: TurnEntry[];
   chips: Chip[];
   frames: FrameEntry[];
@@ -232,6 +262,8 @@ export class SenderConsole {
   /** Turns run one at a time; taps from several phones wait their turn. */
   private turnChain: Promise<void> = Promise.resolve();
   private chipBySeq = new Map<string, string>();
+  private nearby: WebSocketTransport | null = null;
+  private nearbyTimer: ReturnType<typeof setInterval> | null = null;
   private sessionId = `console-${Math.random().toString(36).slice(2, 10)}`;
 
   constructor(private readonly api = "") {
@@ -246,6 +278,7 @@ export class SenderConsole {
       synced: false,
       blocked: false,
       phones: [],
+      nearby: null,
       turns: [],
       chips: [],
       frames: [],
@@ -337,6 +370,19 @@ export class SenderConsole {
       this.loopTools = phoneToolProvider(this.phone, TOOL_NAMES, { readOnly: READ_ONLY_TOOLS });
       this.wirePhone(this.phone);
       this.transports = [pair.a, pair.b];
+    } else if (kind === "nearby") {
+      if (!health.local?.wifi) {
+        this.set({ error: "The nearby link (Wi-Fi and Bluetooth) needs the laptop to run the server itself: pnpm dev. This hosted console has no hub; use sound." });
+        return;
+      }
+      const t = new WebSocketTransport({ url: hubUrl(location.href, "laptop"), mtu, impairment: { ...this.snap.impairment } });
+      this.impairer = t.impairer;
+      senderTransport = t;
+      this.transports = [t];
+      this.nearby = t;
+      t.onState((socket) => this.snap.nearby && this.set({ nearby: { ...this.snap.nearby, socket } }));
+      this.set({ nearby: this.nearbyState(health, "connecting") });
+      this.nearbyTimer = setInterval(() => void this.pollNearby(), 3000);
     } else {
       const t = new BroadcastChannelTransport({ mtu, impairment: { ...this.snap.impairment } });
       this.impairer = t.impairer;
@@ -345,6 +391,8 @@ export class SenderConsole {
     }
     this.gate = new OutboundGate(senderTransport);
     this.sender = new SenderLink({
+      // A18: no air time to save; phones that open the page late join at the next roll call.
+      ...(kind === "nearby" ? { timing: FAST_TIMING } : {}),
       transport: this.gate,
       hello: { ...this.identity(health), protocolId: protocolId(health.link.protocol) },
     });
@@ -353,7 +401,9 @@ export class SenderConsole {
     try {
       await this.sender.start();
     } catch (err) {
-      this.set({ audio: this.snap.audio && { ...this.snap.audio, mic: "failed" }, error: `Microphone failed: ${String(err instanceof Error ? err.message : err)}` });
+      const msg = String(err instanceof Error ? err.message : err);
+      if (kind === "nearby") this.set({ error: `Nearby link failed: ${msg}` });
+      else this.set({ audio: this.snap.audio && { ...this.snap.audio, mic: "failed" }, error: `Microphone failed: ${msg}` });
       return;
     }
     if (kind === "audio" && this.audioIo) {
@@ -361,6 +411,21 @@ export class SenderConsole {
       this.set({ audio: this.snap.audio && { ...this.snap.audio, mic: "on", sampleRate: io.sampleRate, device: io.device?.label ?? null, processing: io.device?.processing ?? [] } });
     }
     this.set({ synced: false, blocked: false, phones: [], chips: [], frames: [], message: null, mirror: "", phoneBytes: 0 });
+  }
+
+  private nearbyState(h: Health, socket: SocketState): NearbyState {
+    const local = h.local ?? { wifi: false, addresses: [], bluetooth: null, connected: { wifi: 0, bluetooth: 0 } };
+    return { socket, joinUrls: joinUrls(location, local.addresses), bluetooth: local.bluetooth, connected: local.connected };
+  }
+
+  /** Phones joining and leaving the hub show up between roll calls. */
+  private async pollNearby(): Promise<void> {
+    try {
+      const h = (await (await fetch(`${this.api}/api/health`)).json()) as Health;
+      if (this.nearby && this.snap.nearby) this.set({ nearby: this.nearbyState(h, this.nearby.state) });
+    } catch {
+      /* the next poll tries again */
+    }
   }
 
   /** A18: a HELLO roll call, so every phone in earshot answers and joins the roster. */
@@ -383,6 +448,10 @@ export class SenderConsole {
   }
 
   private teardown(): void {
+    if (this.nearbyTimer) clearInterval(this.nearbyTimer);
+    this.nearbyTimer = null;
+    this.nearby = null;
+    if (this.snap.nearby) this.set({ nearby: null });
     void this.audioIo?.close().catch(() => {});
     this.audioIo = null;
     if (this.snap.audio) this.set({ audio: null });
@@ -522,7 +591,8 @@ export class SenderConsole {
       .map((address) => {
         const p = this.phoneBases.get(address);
         // Current: the room's every statement is on it (a phone's own answers may add more).
-        const current = !!p && room !== "" && applyMessage(p.base, splitStatements(room).map((st) => minify(st.text)), true) === p.base;
+        // With nothing sent yet, nobody is behind.
+        const current = room === "" || (!!p && applyMessage(p.base, splitStatements(room).map((st) => minify(st.text)), true) === p.base);
         return { address, state: present.has(address) ? "ok" : "away", acked: p?.acked ?? 0, current };
       });
     this.set({ phones });

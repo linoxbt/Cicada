@@ -30,7 +30,25 @@ export interface AppDeps {
   senderOrigin?: string;
   store?: DemoStore;
   log?: (line: string) => void;
+  /**
+   * A18: the links this server offers besides sound, reported by /api/health. Only the local
+   * server has them (a Vercel function cannot hold sockets or a radio).
+   */
+  local?: () => LocalLinks;
 }
+
+export interface LocalLinks {
+  /** The Wi-Fi hub at /api/link is running. */
+  wifi: boolean;
+  /** The laptop's LAN addresses, for the phone's link. */
+  addresses: string[];
+  /** Bluetooth: "on", "off" (adapter off), "unavailable" (no adapter or no driver), or null when not enabled. */
+  bluetooth: "on" | "off" | "unavailable" | null;
+  /** Phones connected right now, per link. */
+  connected: { wifi: number; bluetooth: number };
+}
+
+const NO_LOCAL_LINKS: LocalLinks = { wifi: false, addresses: [], bluetooth: null, connected: { wifi: 0, bluetooth: 0 } };
 
 // forkFrom (A18): a phone's own conversation, started from the room's the first time.
 const turnBody = z.union([
@@ -80,6 +98,7 @@ export function createApp(deps: AppDeps) {
       dictId: DICT_ID,
       dictHash: DICT_SHA256,
       link: deps.link,
+      local: deps.local?.() ?? NO_LOCAL_LINKS,
     });
   });
 

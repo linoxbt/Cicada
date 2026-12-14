@@ -6,6 +6,7 @@ import { library } from "@cicada/library";
 import { libraryHash } from "@cicada/library/hash";
 import { READ_ONLY_TOOLS, TOOL_NAMES } from "@cicada/library/tools";
 import {
+  FAST_TIMING,
   type PhoneActionEvent,
   ReceiverLink,
   ReceiverProgram,
@@ -16,7 +17,7 @@ import {
   travels,
 } from "@cicada/link";
 import { DICT_ID, DICT_SHA256, type Frame, FrameType, frameTypeName, hash4FromHex } from "@cicada/protocol";
-import { BroadcastChannelTransport, type Impairment, NO_IMPAIRMENT, type Transport } from "@cicada/transport";
+import { BroadcastChannelTransport, type Impairment, NO_IMPAIRMENT, type SocketState, type Transport, WebBluetoothTransport, WebSocketTransport, hasWebBluetooth, hubUrl } from "@cicada/transport";
 import type { AudioTransport } from "@cicada/transport-audio";
 import { ScreenWakeLock, type WebAudioIO, createWebAudioTransport } from "@cicada/transport-audio/web";
 import { type AudioConfig, audioConfigFromQuery } from "@cicada/transport-audio/config";
@@ -26,7 +27,12 @@ import { browserStorage, clear, load, type Saved, save } from "./persist";
 import { FLASH_MS, resumeFlashes, type Status, type StatusInput, statusOf } from "./status";
 
 /** Sound (the product), or two tabs of one browser (development and the Gate B test). */
-export type TransportKind = "audio" | "broadcast";
+/** A18: sound, another tab, the laptop's Wi-Fi hub, or Bluetooth to the laptop. */
+export type TransportKind = "audio" | "broadcast" | "wifi" | "bluetooth";
+const KINDS: readonly TransportKind[] = ["audio", "broadcast", "wifi", "bluetooth"];
+
+/** How the status bar names each nearby link. */
+const VIA: Partial<Record<TransportKind, string>> = { wifi: "over Wi-Fi", bluetooth: "by Bluetooth" };
 
 export interface PhoneOptions {
   transport: TransportKind;
@@ -34,6 +40,8 @@ export interface PhoneOptions {
   audio: AudioConfig;
   /** Simulated loss on what this phone hears (broadcast only: development and Gate B). */
   impairment: Impairment;
+  /** A18: the Wi-Fi hub's address (ws:// or wss://), when it is not this page's own host. */
+  hub?: string;
 }
 
 /**
@@ -41,6 +49,19 @@ export interface PhoneOptions {
  * sound); ?protocol=, ?dss=, ?volume=, ?frameMax= (or ?mtu=) to match a laptop that runs
  * other settings; ?loss=, ?reorder=, ?dup= to impair the broadcast transport.
  */
+/** What went wrong starting a link, in the words the phone shows. */
+function startError(kind: TransportKind, err: unknown): Partial<Snapshot> {
+  const msg = String(err instanceof Error ? err.message : err);
+  const name = err instanceof DOMException ? err.name : "";
+  if (kind === "bluetooth") {
+    if (name === "NotFoundError") return { link: null, error: "No laptop picked. Make sure the laptop runs Cicada with Bluetooth on, then try again." };
+    return { link: null, error: `Bluetooth failed: ${msg}` };
+  }
+  if (kind === "wifi") return { link: null, error: `Wi-Fi link failed: ${msg}. Open this page from the laptop's address on the same network.` };
+  const denied = name === "NotAllowedError" || name === "SecurityError";
+  return { mic: denied ? "denied" : "failed", error: denied ? "Microphone blocked. Allow it in the browser's site settings, then reload." : `Microphone failed: ${msg}` };
+}
+
 export function optionsFromUrl(search: string, audio: AudioConfig): PhoneOptions {
   const q = new URLSearchParams(search);
   const num = (k: string, d: number, max: number) => {
@@ -50,9 +71,10 @@ export function optionsFromUrl(search: string, audio: AudioConfig): PhoneOptions
   const config = audioConfigFromQuery(search, audio);
   if (q.has("mtu")) config.frameMax = Math.round(num("mtu", config.frameMax, 140));
   return {
-    transport: q.get("transport") === "broadcast" ? "broadcast" : "audio",
+    transport: (KINDS as readonly string[]).includes(q.get("transport") ?? "") ? (q.get("transport") as TransportKind) : "audio",
     audio: config,
     impairment: { ...NO_IMPAIRMENT, loss: num("loss", 0, 0.9), reorder: num("reorder", 0, 0.9), duplicate: num("dup", 0, 0.9) },
+    ...(q.get("hub") ? { hub: q.get("hub")! } : {}),
   };
 }
 
@@ -79,6 +101,10 @@ export interface FrameEntry {
 export interface Snapshot {
   ready: boolean;
   transport: TransportKind;
+  /** A18: Wi-Fi or Bluetooth: the connection's state and, for Bluetooth, the laptop picked. */
+  link: { state: SocketState; device: string | null } | null;
+  /** This browser can use Bluetooth (Chrome on Android; not Safari). */
+  canBluetooth: boolean;
   /** Audio only: the microphone, its level against the busy threshold (0–1+), and the settings. */
   mic: MicState;
   micLevel: number;
@@ -150,6 +176,8 @@ export class Phone {
     this.snap = {
       ready: false,
       transport: options.transport,
+      link: null,
+      canBluetooth: hasWebBluetooth(),
       mic: "off",
       micLevel: 0,
       audio:
@@ -205,7 +233,9 @@ export class Phone {
   }
 
   private refreshStatus(): void {
-    this.set({ status: statusOf({ ...this.status, now: Date.now() }) });
+    const via = VIA[this.options.transport];
+    const link = via && this.snap.link ? { via, state: this.snap.link.state } : null;
+    this.set({ status: statusOf({ ...this.status, link, now: Date.now() }) });
   }
 
   private setStatus(patch: Partial<Omit<StatusInput, "now">>): void {
@@ -220,7 +250,18 @@ export class Phone {
 
   /** True when start() must run inside a tap: the microphone and speaker need a user gesture. */
   get needsGesture(): boolean {
-    return this.options.transport === "audio";
+    return this.options.transport === "audio" || this.options.transport === "bluetooth";
+  }
+
+  /**
+   * A18: switch to Bluetooth and connect. Call it from a tap: the browser shows its device
+   * picker. Works offline, so the installed app can use it in airplane mode with Bluetooth on.
+   */
+  async useBluetooth(): Promise<void> {
+    if (this.link || this.starting) return;
+    this.options.transport = "bluetooth";
+    this.set({ transport: "bluetooth", audio: null, error: null });
+    await this.start();
   }
 
   async start(): Promise<void> {
@@ -245,8 +286,11 @@ export class Phone {
       this.program.reset();
       this.set({ program: "", session: null });
     }
-    const transport = this.options.transport === "audio" ? this.audioTransport() : new BroadcastChannelTransport({ mtu: this.options.audio.frameMax, impairment: { ...this.options.impairment } });
+    const kind = this.options.transport;
+    const transport = this.makeTransport(kind);
+    const fast = kind === "wifi" || kind === "bluetooth";
     const link = new ReceiverLink({
+      ...(fast ? { timing: FAST_TIMING } : {}),
       transport,
       identity: { libHash: hash4FromHex(lib.sha256), dictId: DICT_ID, dictHash: hash4FromHex(DICT_SHA256) },
       persistedSession: this.restored?.session ?? null,
@@ -263,8 +307,7 @@ export class Phone {
       link.stop();
       this.link = null;
       this.transport = null;
-      const denied = err instanceof DOMException && (err.name === "NotAllowedError" || err.name === "SecurityError");
-      this.set({ mic: denied ? "denied" : "failed", error: denied ? "Microphone blocked. Allow it in the browser's site settings, then reload." : `Microphone failed: ${String(err instanceof Error ? err.message : err)}` });
+      this.set(startError(kind, err));
       return;
     }
     if (this.audio) await this.audioStarted();
@@ -274,6 +317,23 @@ export class Phone {
       window.addEventListener("offline", this.onNetwork);
     }
     this.set({ ready: true, versions: { ...this.snap.versions, library: `${lib.version} ${lib.sha256.slice(0, 8)}` } });
+  }
+
+  private makeTransport(kind: TransportKind): Transport {
+    const mtu = this.options.audio.frameMax;
+    const impairment = { ...this.options.impairment };
+    if (kind === "audio") return this.audioTransport();
+    if (kind === "broadcast") return new BroadcastChannelTransport({ mtu, impairment });
+    const t =
+      kind === "wifi"
+        ? new WebSocketTransport({ url: this.options.hub ?? hubUrl(location.href, "phone"), mtu, impairment })
+        : new WebBluetoothTransport({ mtu, impairment });
+    this.set({ link: { state: "connecting", device: null } });
+    t.onState((state) => {
+      this.set({ link: { state, device: t instanceof WebBluetoothTransport ? t.deviceName : null } });
+      this.refreshStatus();
+    });
+    return t;
   }
 
   /** Builds the sound transport; the AudioContext it creates may start because a tap led here. */

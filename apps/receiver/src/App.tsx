@@ -37,13 +37,11 @@ export function App({ phone }: { phone: Phone }) {
           This browser kept voice processing on ({s.audio.processing.join(", ")}), which can stop sound from decoding. Try Chrome, and use the phone's own speaker and mic.
         </div>
       )}
-      {s.program && phone.needsGesture && s.mic !== "on" && (
+      {s.program && phone.needsGesture && !s.ready && (
         // A screen restored from the last visit hides the empty page's button: offer it here.
         <div className="listen-bar">
           <span>{s.error ?? "Saved screen. Tap to keep receiving."}</span>
-          <button className="btn primary listen" onClick={() => void phone.start()} disabled={s.mic === "starting"} data-testid="listen">
-            {s.mic === "starting" ? "Starting…" : "Start listening"}
-          </button>
+          <StartButtons phone={phone} s={s} />
         </div>
       )}
       <main className={`screen ${s.program ? "" : "idle"}`} data-testid="screen">
@@ -68,9 +66,9 @@ export function App({ phone }: { phone: Phone }) {
                 Cicada <span className="n">·</span> receiver
               </div>
               <h1 className="headline">
-                Interfaces that arrive <em>by sound</em>.
+                Interfaces that arrive <em>{s.transport === "wifi" ? "over Wi-Fi" : s.transport === "bluetooth" ? "by Bluetooth" : "by sound"}</em>.
               </h1>
-              {phone.needsGesture && s.mic !== "on" ? <Listen phone={phone} s={s} /> : <p className="lede">{s.ready ? "Waiting for the laptop. Keep this page open." : "Starting…"}</p>}
+              {phone.needsGesture && !s.ready ? <Listen phone={phone} s={s} /> : <p className="lede">{s.ready ? "Waiting for the laptop. Keep this page open." : s.error ?? "Starting…"}</p>}
             </div>
             <Coordinates s={s} />
           </div>
@@ -86,18 +84,47 @@ export function App({ phone }: { phone: Phone }) {
   );
 }
 
-/** Sound needs a tap before the browser lets the page use the microphone and speaker. */
+/**
+ * Sound needs a tap before the browser lets the page use the microphone and speaker, and
+ * Bluetooth needs one to show the device picker.
+ */
 function Listen({ phone, s }: { phone: Phone; s: Snapshot }) {
-  const busy = s.mic === "starting";
   return (
     <>
-      <p className="lede">Put the phone near the laptop, screen up. It hears the laptop through the microphone, and answers through the speaker.</p>
-      <button className="btn primary listen" onClick={() => void phone.start()} disabled={busy} data-testid="listen">
-        {busy ? "Starting…" : s.mic === "denied" || s.mic === "failed" ? "Try again" : "Start listening"}
-      </button>
+      <p className="lede">
+        {s.transport === "bluetooth"
+          ? "Turn Bluetooth on (airplane mode can stay on), then pick the laptop named Cicada."
+          : "Put the phone near the laptop, screen up. It hears the laptop through the microphone, and answers through the speaker."}
+      </p>
+      <StartButtons phone={phone} s={s} />
       {s.audio && <p className="label settings">{s.audio.settings}</p>}
       {s.error && <p className="error">{s.error}</p>}
     </>
+  );
+}
+
+/** Start listening by sound, or (A18) connect by Bluetooth where the browser has it. */
+function StartButtons({ phone, s }: { phone: Phone; s: Snapshot }) {
+  const connecting = s.link?.state === "connecting";
+  if (s.transport === "bluetooth") {
+    return (
+      <button className="btn primary listen" onClick={() => void phone.useBluetooth()} disabled={connecting} data-testid="bluetooth">
+        {connecting ? "Connecting…" : s.error ? "Try again" : "Connect by Bluetooth"}
+      </button>
+    );
+  }
+  const busy = s.mic === "starting";
+  return (
+    <span className="start-buttons">
+      <button className="btn primary listen" onClick={() => void phone.start()} disabled={busy} data-testid="listen">
+        {busy ? "Starting…" : s.mic === "denied" || s.mic === "failed" ? "Try again" : "Start listening"}
+      </button>
+      {s.canBluetooth && s.transport === "audio" && !busy && (
+        <button className="btn ghost" onClick={() => void phone.useBluetooth()} data-testid="bluetooth">
+          Use Bluetooth instead
+        </button>
+      )}
+    </span>
   );
 }
 
@@ -117,7 +144,7 @@ function CopyLog({ s }: { s: Snapshot }) {
   const [copied, setCopied] = useState(false);
   const log = () =>
     JSON.stringify(
-      { at: new Date().toISOString(), transport: s.transport, audio: s.audio, mic: s.mic, session: s.session, address: s.address, status: s.status.text, bytesIn: s.bytesIn, bytes: s.bytes, bytesOut: s.bytesOut, chips: s.chips, frames: s.frames, versions: s.versions, error: s.error },
+      { at: new Date().toISOString(), transport: s.transport, link: s.link, audio: s.audio, mic: s.mic, session: s.session, address: s.address, status: s.status.text, bytesIn: s.bytesIn, bytes: s.bytes, bytesOut: s.bytesOut, chips: s.chips, frames: s.frames, versions: s.versions, error: s.error },
       null,
       1,
     );
@@ -155,6 +182,15 @@ function Details({ s }: { s: Snapshot }) {
           <dl className="facts">
             <dt>Transport</dt>
             <dd>{s.transport}</dd>
+            {s.link && (
+              <>
+                <dt>Link</dt>
+                <dd data-testid="link-state">
+                  {s.link.state}
+                  {s.link.device ? ` · ${s.link.device}` : ""}
+                </dd>
+              </>
+            )}
             {s.audio && (
               <>
                 <dt>Audio</dt>
