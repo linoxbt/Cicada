@@ -14,3 +14,6 @@ apps/*/e2e/.artifacts/
 
 # Vercel: project link and build output (pnpm vercel:build)
 .vercel/
+
+# Demo film build output (video/README.md)
+video/out/

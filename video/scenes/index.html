@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Cicada · demo film</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div id="film">
+      <canvas id="bg" width="1920" height="1080"></canvas>
+      <div id="water"></div>
+      <div id="scenes"></div>
+      <canvas id="air" width="1920" height="1080"></canvas>
+      <div id="chrome">
+        <div class="top">
+          <div class="brand"><svg class="mark" viewBox="0 0 512 512"></svg><span>CICADA</span></div>
+          <div class="fig mono" id="fig"></div>
+          <div class="onair mono" id="onair"><i></i><span>STANDBY</span></div>
+        </div>
+        <div class="bottom mono">
+          <span>INTERFACES OVER SOUND · AUDIBLE_FAST · DSS ON · 120 B FRAMES</span>
+          <span id="tc">T+00:00</span>
+        </div>
+        <div class="progress"><i id="prog"></i></div>
+      </div>
+      <div id="caption"><span></span></div>
+      <div id="grain"></div>
+      <div id="fade"></div>
+    </div>
+    <script src="main.js"></script>
+  </body>
+</html>
