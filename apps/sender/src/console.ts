@@ -652,9 +652,15 @@ export class SenderConsole {
   private async onPhoneAction(peer: number, payload: unknown): Promise<void> {
     const p = (payload ?? {}) as { m?: string; c?: unknown; f?: unknown };
     this.turn("in", `< ACTION ${p.m ?? ""}${this.multi() ? ` (phone ${peer})` : ""}`, "");
+    // A18: with two or more phones, a tap is that phone's own business: its answer goes to it
+    // alone, from its own conversation. With one phone, the room is that phone, so the answer
+    // joins the room's screen and conversation, as before A18. Otherwise the next prompt typed
+    // on the laptop would be written without what the tap added (the clinic table, say), and
+    // could take it off the phone's screen.
+    const to = this.multi() ? peer : ALL_PHONES;
     // The phone left out every field still at its declared default; put them back for the model.
-    const formState = formStateOf(p, stateDefaults(this.baseFor(peer)));
-    await this.queueTurn({ action: { message: p.m ?? "", context: p.c ?? null, formState } }, null, peer);
+    const formState = formStateOf(p, stateDefaults(this.baseFor(to)));
+    await this.queueTurn({ action: { message: p.m ?? "", context: p.c ?? null, formState } }, null, to);
   }
 
   /** More than one phone has been heard: logs name the phone. */

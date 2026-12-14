@@ -315,6 +315,7 @@ Already built in Phase 3: NACK and selective retransmit, the lost-END rule, HELL
   - Simulated sound, first screen, 20 seeds each: 1 phone at 30% loss 20/20 (104 s mean); 2 phones 19/20 (158 s); 3 phones 20/20 (205 s); 5 phones at 20% loss 20/20 (218 s). Replies spread over 2.5 s slots, so each extra phone costs time.
   - In-process (`apps/server/src/nearby.test.ts`): a real HTTP server and hub, two Wi-Fi phones and one Bluetooth phone through a fake radio; all three had the first screen in 0.12 s, and each tap reached the laptop with its own address.
   - Browser (`apps/receiver/e2e/nearby.spec.ts`): the console on "nearby" and two phones in separate browser profiles over Wi-Fi; both had the first screen in seconds, and one phone's Register brought the clinic table to that phone only while the other kept its own typed name.
+- A tap is private only with two or more phones. With one phone, the room is that phone: the answer to its tap joins the room's screen and conversation, as before A18. Found by the full browser suite (Gate D and the soak measured the next update without the clinic table); both pass again.
 - Not tested: Bluetooth on a real radio (this environment has none; the bridge is tested against a fake bleno and a fake Web Bluetooth), and Wi-Fi between real handsets.
 - New dependencies: `ws` 8.23.2 and `@types/ws` (the hub), `qrcode-generator` 2.0.4 (the join code, MIT, no dependencies). Optional and not installed: `@stoprocent/bleno` (Bluetooth on the laptop, a native module).
 
