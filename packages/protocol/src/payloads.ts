@@ -16,10 +16,20 @@ export interface Hello {
   /** ggwave protocol id the sender transmits with. */
   protocolId: number;
   frameMax: number;
+  /**
+   * How many phones the laptop expects to answer (A18), at least 1. Phones spread their
+   * replies over this many reply slots so they do not all talk at once.
+   */
+  phones: number;
 }
 
 export interface HelloAck extends Hello {
   ok: boolean;
+  /**
+   * The phone's random 4-byte identity (A18). Two phones that picked the same address have
+   * different nonces, so the laptop can tell them apart and ask one to move.
+   */
+  nonce: Hash4;
 }
 
 /** END mode byte: 0 full program, 1 edit-mode patch. */
@@ -30,6 +40,8 @@ export interface End {
   count: number;
   mode: EndMode;
   programHash: Hash4;
+  /** Phones expected to answer this END (A18), at least 1: the reply spread, as in HELLO. */
+  phones: number;
 }
 
 export interface ErrorPayload {
@@ -37,9 +49,9 @@ export interface ErrorPayload {
   text: string;
 }
 
-export const HELLO_BYTES = 11;
-export const HELLO_ACK_BYTES = 12;
-export const END_BYTES = 6;
+export const HELLO_BYTES = 12;
+export const HELLO_ACK_BYTES = 17;
+export const END_BYTES = 7;
 /** count is one byte, so a message holds at most 255 statements (seq 0-254). */
 export const MAX_STATEMENTS = 255;
 
@@ -75,6 +87,12 @@ function writeHello(out: Uint8Array, h: Hello): void {
   out.set(hash4("dictHash", h.dictHash), 5);
   out[9] = byte("protocolId", h.protocolId);
   out[10] = byte("frameMax", h.frameMax);
+  out[11] = phonesByte(h.phones);
+}
+
+function phonesByte(n: number): number {
+  if (!Number.isInteger(n) || n < 1 || n > 255) throw new ProtocolError(`phones must be 1-255, got ${n}`);
+  return n;
 }
 
 function readHello(p: Uint8Array): Hello {
@@ -84,6 +102,7 @@ function readHello(p: Uint8Array): Hello {
     dictHash: p.slice(5, 9),
     protocolId: p[9]!,
     frameMax: p[10]!,
+    phones: Math.max(1, p[11]!),
   };
 }
 
@@ -100,13 +119,14 @@ export function decodeHello(p: Uint8Array): Hello | null {
 export function encodeHelloAck(h: HelloAck): Uint8Array {
   const out = new Uint8Array(HELLO_ACK_BYTES);
   writeHello(out, h);
-  out[11] = h.ok ? 1 : 0;
+  out[12] = h.ok ? 1 : 0;
+  out.set(hash4("nonce", h.nonce), 13);
   return out;
 }
 
 export function decodeHelloAck(p: Uint8Array): HelloAck | null {
   if (p.length !== HELLO_ACK_BYTES) return null;
-  return { ...readHello(p), ok: p[11] !== 0 };
+  return { ...readHello(p), ok: p[12] !== 0, nonce: p.slice(13, 17) };
 }
 
 /**
@@ -129,12 +149,13 @@ export function encodeEnd(e: End): Uint8Array {
   out[0] = e.count;
   out[1] = e.mode;
   out.set(hash4("programHash", e.programHash), 2);
+  out[6] = phonesByte(e.phones);
   return out;
 }
 
 export function decodeEnd(p: Uint8Array): End | null {
   if (p.length !== END_BYTES || p[0]! > MAX_STATEMENTS || p[1]! > 1) return null;
-  return { count: p[0]!, mode: p[1] as EndMode, programHash: p.slice(2, 6) };
+  return { count: p[0]!, mode: p[1] as EndMode, programHash: p.slice(2, 6), phones: Math.max(1, p[6]!) };
 }
 
 /**

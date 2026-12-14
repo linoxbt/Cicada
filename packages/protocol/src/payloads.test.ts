@@ -28,25 +28,30 @@ const hello: Hello = {
   dictHash: hash4FromHex("0badf00d"),
   protocolId: 1,
   frameMax: 120,
+  phones: 3,
 };
 
 describe("HELLO and HELLO_ACK", () => {
   it("round-trip with the SPEC §9 byte layout", () => {
     const p = encodeHello(hello);
     expect(p).toHaveLength(HELLO_BYTES);
-    expect([...p]).toEqual([0xa1, 0xb2, 0xc3, 0xd4, 1, 0x0b, 0xad, 0xf0, 0x0d, 1, 120]);
+    expect([...p]).toEqual([0xa1, 0xb2, 0xc3, 0xd4, 1, 0x0b, 0xad, 0xf0, 0x0d, 1, 120, 3]);
     expect(decodeHello(p)).toEqual(hello);
+    const nonce = hash4FromHex("5eed1234");
     for (const ok of [true, false]) {
-      const a = encodeHelloAck({ ...hello, ok });
+      const a = encodeHelloAck({ ...hello, ok, nonce });
       expect(a).toHaveLength(HELLO_ACK_BYTES);
-      expect(decodeHelloAck(a)).toEqual({ ...hello, ok });
+      expect([...a.subarray(11)]).toEqual([3, ok ? 1 : 0, 0x5e, 0xed, 0x12, 0x34]);
+      expect(decodeHelloAck(a)).toEqual({ ...hello, ok, nonce });
     }
   });
 
-  it("reject payloads of the wrong length", () => {
-    expect(decodeHello(new Uint8Array(10))).toBeNull();
-    expect(decodeHello(new Uint8Array(12))).toBeNull();
-    expect(decodeHelloAck(new Uint8Array(11))).toBeNull();
+  it("reject payloads of the wrong length, and read a phones byte of 0 as 1", () => {
+    expect(decodeHello(new Uint8Array(11))).toBeNull();
+    expect(decodeHello(new Uint8Array(13))).toBeNull();
+    expect(decodeHelloAck(new Uint8Array(12))).toBeNull();
+    expect(decodeHello(new Uint8Array(12))?.phones).toBe(1);
+    expect(() => encodeHello({ ...hello, phones: 0 })).toThrow(/phones/);
   });
 
   it("name the first mismatch: library, then dictionary", () => {
@@ -67,19 +72,20 @@ describe("HELLO and HELLO_ACK", () => {
 
 describe("END", () => {
   it("round-trips count, mode and program hash", () => {
-    const e = { count: 9, mode: 1 as const, programHash: hash4FromHex("cafebabe") };
+    const e = { count: 9, mode: 1 as const, programHash: hash4FromHex("cafebabe"), phones: 2 };
     const p = encodeEnd(e);
     expect(p).toHaveLength(END_BYTES);
-    expect([...p]).toEqual([9, 1, 0xca, 0xfe, 0xba, 0xbe]);
+    expect([...p]).toEqual([9, 1, 0xca, 0xfe, 0xba, 0xbe, 2]);
     expect(decodeEnd(p)).toEqual(e);
   });
 
   it("refuses bad counts and modes, and rejects malformed payloads", () => {
-    expect(() => encodeEnd({ count: 256, mode: 0, programHash: new Uint8Array(4) })).toThrow(/count/);
-    expect(() => encodeEnd({ count: 1, mode: 2 as 0, programHash: new Uint8Array(4) })).toThrow(/mode/);
-    expect(() => encodeEnd({ count: 1, mode: 0, programHash: new Uint8Array(3) })).toThrow(/programHash/);
-    expect(decodeEnd(new Uint8Array([1, 2, 0, 0, 0, 0]))).toBeNull();
-    expect(decodeEnd(new Uint8Array(5))).toBeNull();
+    expect(() => encodeEnd({ count: 256, mode: 0, programHash: new Uint8Array(4), phones: 1 })).toThrow(/count/);
+    expect(() => encodeEnd({ count: 1, mode: 2 as 0, programHash: new Uint8Array(4), phones: 1 })).toThrow(/mode/);
+    expect(() => encodeEnd({ count: 1, mode: 0, programHash: new Uint8Array(3), phones: 1 })).toThrow(/programHash/);
+    expect(() => encodeEnd({ count: 1, mode: 0, programHash: new Uint8Array(4), phones: 256 })).toThrow(/phones/);
+    expect(decodeEnd(new Uint8Array([1, 2, 0, 0, 0, 0, 1]))).toBeNull();
+    expect(decodeEnd(new Uint8Array(6))).toBeNull();
   });
 });
 

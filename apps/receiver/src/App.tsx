@@ -23,6 +23,9 @@ export function App({ phone }: { phone: Phone }) {
             {s.status.text}
           </span>
           <span className="spacer" />
+          <span className="label" data-testid="address" title="This phone's address in the room">
+            Phone {s.address}
+          </span>
           {!s.online && <span className="badge">Offline</span>}
         </div>
         <div className="sub label" data-testid="bytes">
@@ -114,7 +117,7 @@ function CopyLog({ s }: { s: Snapshot }) {
   const [copied, setCopied] = useState(false);
   const log = () =>
     JSON.stringify(
-      { at: new Date().toISOString(), transport: s.transport, audio: s.audio, mic: s.mic, session: s.session, status: s.status.text, bytesIn: s.bytesIn, bytes: s.bytes, bytesOut: s.bytesOut, chips: s.chips, frames: s.frames, versions: s.versions, error: s.error },
+      { at: new Date().toISOString(), transport: s.transport, audio: s.audio, mic: s.mic, session: s.session, address: s.address, status: s.status.text, bytesIn: s.bytesIn, bytes: s.bytes, bytesOut: s.bytesOut, chips: s.chips, frames: s.frames, versions: s.versions, error: s.error },
       null,
       1,
     );
@@ -170,6 +173,8 @@ function Details({ s }: { s: Snapshot }) {
             )}
             <dt>Session</dt>
             <dd>{s.session ?? "–"}</dd>
+            <dt>Address</dt>
+            <dd>{s.address}</dd>
             <dt>Library</dt>
             <dd>{s.versions.library}</dd>
             <dt>Dictionary</dt>

@@ -58,10 +58,10 @@ A payload larger than `frameMax − 6` is split into chunks of exactly that size
 
 <!-- frame:nack -->
 ```
-66 5a 01 00 10 08 02 bb
+a6 5a 01 00 10 07 08 02 80
 ```
 
-That NACK, from the receiver (`0x66` = version 01, dir 1, type 0x06), session 0x5A, message 1, asks for statements 3 and 9 of a 14-statement message: byte `0x08` is bit 3, and byte `0x02` is bit 1 of the second byte (statement 9). The last byte is the CRC.
+That NACK, from phone 7 (`0xa6` = version 10, dir 1, type 0x06; byte 5 `0x07` is the phone's address), session 0x5A, message 1, asks for statements 3 and 9 of a 14-statement message: byte `0x08` is bit 3, and byte `0x02` is bit 1 of the second byte (statement 9). The last byte is the CRC.
 
 ## Statements
 
@@ -82,13 +82,13 @@ Whitespace and comments outside strings are removed. A single space is kept only
 
 <!-- frame:stmt -->
 ```
-43 5a 01 01 10 68 64 72 3d 43 61 72 64 48 65 61 64
-65 72 28 22 52 65 67 69 73 74 65 72 20 68 6f 75 73
-65 68 6f 6c 64 22 2c 22 46 6c 6f 6f 64 20 72 65 6c
-69 65 66 2c 20 57 61 72 64 20 34 22 29 b0
+83 5a 01 01 10 00 68 64 72 3d 43 61 72 64 48 65 61
+64 65 72 28 22 52 65 67 69 73 74 65 72 20 68 6f 75
+73 65 68 6f 6c 64 22 2c 22 46 6c 6f 6f 64 20 72 65
+6c 69 65 66 2c 20 57 61 72 64 20 34 22 29 4c
 ```
 
-That is statement 1 (`seq` 0x01) of message 1 in session 0x5A, sent raw (codec 0) in a single frame (`0x10`: last, fragment 0). Its payload is the minified text `hdr=CardHeader("Register household","Flood relief, Ward 4")`, 59 bytes; the frame is 65. With codec A the same frame carries the deflated bytes and has `codec = 01`, so byte 4 is `0x30`. Those bytes depend on the dictionary, so they are not shown here.
+That is statement 1 (`seq` 0x01) of message 1 in session 0x5A, sent raw (codec 0) in a single frame (`0x10`: last, fragment 0) to every phone (byte 5, `peer`, is 0). Its payload is the minified text `hdr=CardHeader("Register household","Flood relief, Ward 4")`, 59 bytes; the frame is 66. With codec A the same frame carries the deflated bytes and has `codec = 01`, so byte 4 is `0x30`. Those bytes depend on the dictionary, so they are not shown here.
 
 ### Send order
 

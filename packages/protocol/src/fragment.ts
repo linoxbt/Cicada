@@ -27,7 +27,7 @@ export function maxFragmentedBytes(frameMax: number): number {
 
 /** The frames that carry one payload: same header fields, frag 0..n-1, last on the final one. */
 export function fragmentFrames(
-  header: Omit<Frame, "ver" | "frag" | "last" | "payload">,
+  header: Omit<Frame, "ver" | "frag" | "last" | "payload" | "peer"> & { peer?: number },
   bytes: Uint8Array,
   frameMax: number,
 ): Frame[] {

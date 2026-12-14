@@ -101,7 +101,7 @@ export async function runDemo(gg: GgwaveModule, opts: DemoOptions): Promise<Demo
   const phoneAudio = new AudioTransport({ io: air.device("phone", scenario.captureRate), config, clock, ggwave: gg });
   const random = seeded(seed);
   const sender = new SenderLink({ transport: laptopAudio, hello: { ...TEST_IDENTITY, protocolId: protocolId(config.protocol) }, clock, random });
-  const receiver = new ReceiverLink({ transport: phoneAudio, identity: TEST_IDENTITY, clock, random });
+  const receiver = new ReceiverLink({ transport: phoneAudio, identity: TEST_IDENTITY, address: 1, nonce: new Uint8Array([1, 2, 3, 4]), clock, random });
 
   // The laptop's side of the return path, as the console does it: the server's tools behind
   // the call-key cache, results trimmed before they go back.
@@ -114,7 +114,7 @@ export async function runDemo(gg: GgwaveModule, opts: DemoOptions): Promise<Demo
         toolRuns++;
         return runTool(e.name, e.args, store);
       })
-      .then((r) => sender.sendRpcResult(e.msgId, e.callId, r.ok ? { ok: true, d: trimToolResult(e.name, r.result) } : { ok: false, e: r.error.message }));
+      .then((r) => sender.sendRpcResult(e.peer, e.msgId, e.callId, r.ok ? { ok: true, d: trimToolResult(e.name, r.result) } : { ok: false, e: r.error.message }));
   });
   let actionAt: number | null = null;
   sender.events.on("action", () => (actionAt ??= clock.now()));

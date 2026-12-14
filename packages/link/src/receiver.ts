@@ -9,19 +9,28 @@
 // again does not use up a round, up to 5 unanswered NACKs in a row. A stalled message (no frame for 8 s) asks
 // again: an empty NACK when END never came, the bitmap otherwise.
 //
+// A18, many phones: this phone has an address (1-254) and a nonce. It ignores frames for
+// other addresses, signs every frame it sends with its address, and when the laptop says two
+// phones share the address (ERROR 0x06 with this nonce), picks another. Replies to a HELLO or
+// END sent to every phone wait a random number of reply slots first, so phones do not all
+// answer at once.
+//
 // Outbound: protocol replies (HELLO_ACK, ACK, NACK, ERROR) and return traffic (ACTION,
 // RPC_CALL) wait in one queue. Nothing is sent while the channel is busy or has been quiet
 // for less than 1.5 s, and return traffic also waits while an inbound message is incomplete
 // and less than 8 s old.
 
 import {
+  ALL_PHONES,
   type End,
   ErrorCode,
   FRAME_OVERHEAD,
   FragmentBuffer,
   type Frame,
   FrameType,
+  type Hash4,
   type Hello,
+  type HelloAck,
   RECEIVER_DIR,
   CallIdAllocator,
   MsgIdCounter,
@@ -39,8 +48,11 @@ import {
   fragmentFrames,
   frame,
   hash4Equal,
+  hash4Hex,
   maxPayload,
   programHashSync,
+  randomAddress,
+  randomNonce,
 } from "@cicada/protocol";
 import { type Clock, type TimerHandle, type Transport, realClock, sleep } from "@cicada/transport";
 import { CopyCounter } from "./copies";
@@ -56,11 +68,13 @@ export interface ReceiverEvents extends Record<string, unknown> {
    * A frame passed the CRC. `ignored` (inbound only): it was dropped before use, because no
    * session is adopted yet (HELLO not heard) or it belongs to another session.
    */
-  frame: { direction: FrameDirection; frame: Frame; bytes: number; at: number; ignored?: "no-session" | "other-session" };
+  frame: { direction: FrameDirection; frame: Frame; bytes: number; at: number; ignored?: "no-session" | "other-session" | "other-peer" };
   /** A frame that failed CRC, version, length, codec or type checks. */
   rejected: { bytes: number; at: number };
   /** HELLO adopted a session. `reset`: it replaced another one ("New session"). */
   session: { session: number; reset: boolean };
+  /** A18: this phone moved to another address because a second phone had picked the same one. */
+  address: { address: number; previous: number };
   /** A statement was reassembled and decoded. Emitted once per (msgId, seq). */
   statement: { msgId: number; seq: number; text: string; patch: boolean };
   /** Receiving progress; `count` is null until END arrives. */
@@ -86,6 +100,9 @@ export interface ReceiverLinkOptions {
   identity: Pick<Hello, "libHash" | "dictId" | "dictHash">;
   /** The session saved with the base program (SPEC §12), so a reload needs no new HELLO. */
   persistedSession?: number | null;
+  /** A18: this phone's address and nonce, saved across reloads. Random when not given. */
+  address?: number;
+  nonce?: Hash4;
   clock?: Clock;
   random?: () => number;
   timing?: Partial<LinkTiming>;
@@ -114,6 +131,8 @@ interface Inbound {
 interface Outgoing {
   /** 0: protocol replies, sent first. 1: ACTION and RPC_CALL. */
   priority: 0 | 1;
+  /** A18: not before this clock time (this phone's reply slot). */
+  notBefore?: number;
   /** Called at transmit time; null means there is nothing to send any more. */
   build: () => Frame[] | null;
   /** Called after the frames were transmitted. */
@@ -153,6 +172,8 @@ export class ReceiverLink {
   private copies = new CopyCounter();
   private outbox: Outgoing[] = [];
   private calls = new Map<number, ReturnCall>();
+  /** The last HELLO_ACK, to answer again from a new address. */
+  private lastHelloAck: { session: number; ack: HelloAck } | null = null;
   private running = false;
   private pumping = false;
   private unsubs: Array<() => void> = [];
@@ -161,8 +182,22 @@ export class ReceiverLink {
     this.t = { ...DEFAULT_TIMING, ...opts.timing };
     this.clock = opts.clock ?? realClock;
     this.random = opts.random ?? Math.random;
-    this.session = new ReceiverSession(opts.identity, opts.persistedSession ?? null);
+    this.session = new ReceiverSession(opts.identity, opts.persistedSession ?? null, {
+      // From the system's random source, not `random`: a seeded test run stays the same run.
+      address: opts.address ?? randomAddress(),
+      nonce: opts.nonce ?? randomNonce(),
+    });
     this.channel = new ChannelWatch(this.clock);
+  }
+
+  /** A18: this phone's address (1-254), to persist and show. */
+  get address(): number {
+    return this.session.address;
+  }
+
+  /** A18: this phone's identity nonce, to persist. */
+  get nonce(): Hash4 {
+    return this.session.nonce;
   }
 
   /** The adopted session byte, to persist with the base program. */
@@ -289,7 +324,7 @@ export class ReceiverLink {
     }
     const before = this.sessionByte;
     const d = this.session.handle(f);
-    const ignored = d.kind === "drop" && (d.reason === "no-session" || d.reason === "other-session") ? d.reason : undefined;
+    const ignored = d.kind === "drop" && (d.reason === "no-session" || d.reason === "other-session" || d.reason === "other-peer") ? d.reason : undefined;
     this.events.emit("frame", { direction: "in", frame: f, bytes: bytes.length, at, ...(ignored ? { ignored } : {}) });
     if (d.kind === "drop") return;
     if (d.kind === "hello") {
@@ -301,9 +336,8 @@ export class ReceiverLink {
         // phone already holds: only a new one is news.
         if (before !== f.session) this.events.emit("session", { session: f.session, reset: d.reset });
       }
-      this.queueOnce("hello-ack", () => [
-        frame({ dir: RECEIVER_DIR, type: FrameType.HELLO_ACK, session: f.session, msgId: 0, payload: encodeHelloAck(d.ack) }),
-      ]);
+      this.lastHelloAck = { session: f.session, ack: d.ack };
+      this.queueOnce("hello-ack", () => [this.helloAckFrame()], this.replySlot(f, d.ack.phones));
       return;
     }
     switch (f.type) {
@@ -319,12 +353,39 @@ export class ReceiverLink {
         return;
       case FrameType.ERROR: {
         const e = decodeError(f.payload);
-        if (e) this.events.emit("error", { ...e, source: "remote" });
+        if (!e) return;
+        if (e.code === ErrorCode.ADDRESS_TAKEN) {
+          if (e.text === hash4Hex(this.session.nonce)) this.moveAddress();
+          return; // the other phone on this address is the one that stays
+        }
+        this.events.emit("error", { ...e, source: "remote" });
         return;
       }
       default:
         return; // HELLO_ACK, NACK, ACTION, RPC_CALL travel the other way
     }
+  }
+
+  /** A18: another phone holds this address. Pick a new one and say hello again from it. */
+  private moveAddress(): void {
+    const previous = this.session.address;
+    this.session.address = randomAddress(previous, this.random);
+    this.events.emit("address", { address: this.session.address, previous });
+    if (this.lastHelloAck) this.queueOnce("hello-ack", () => [this.helloAckFrame()]);
+  }
+
+  private helloAckFrame(): Frame {
+    const h = this.lastHelloAck!;
+    return frame({ dir: RECEIVER_DIR, type: FrameType.HELLO_ACK, session: h.session, msgId: 0, payload: encodeHelloAck({ ...h.ack, nonce: this.session.nonce }) });
+  }
+
+  /**
+   * A18: when a frame to every phone asks `phones` phones to answer, this phone's reply waits
+   * a random whole number of reply slots. One phone: no wait (and no random draw).
+   */
+  private replySlot(f: Frame, phones: number): number | undefined {
+    if (f.peer !== ALL_PHONES || phones <= 1) return undefined;
+    return this.clock.now() + Math.floor(this.random() * phones) * this.t.replySlotMs;
   }
 
   private onAck(f: Frame): void {
@@ -350,7 +411,7 @@ export class ReceiverLink {
   private onMessageFrame(f: Frame): void {
     if (this.completed.has(f.msgId)) {
       // A late or repeated frame of a finished message. A repeated END means our ACK was lost.
-      if (f.type === FrameType.END) this.queueOnce(`ack:${f.msgId}`, () => [this.ackFrame(f.msgId)]);
+      if (f.type === FrameType.END) this.queueOnce(`ack:${f.msgId}`, () => [this.ackFrame(f.msgId)], this.replySlot(f, decodeEnd(f.payload)?.phones ?? 1));
       return;
     }
     let m = this.current;
@@ -374,7 +435,7 @@ export class ReceiverLink {
       m.end = end;
       if (end.mode === 1) m.patch = true;
       this.events.emit("progress", { msgId: m.msgId, received: m.statements.size, count: end.count });
-      this.queueDecision(m);
+      this.queueDecision(m, this.replySlot(f, end.phones));
     } else {
       this.onStatementFrame(m, f);
     }
@@ -427,10 +488,10 @@ export class ReceiverLink {
   }
 
   /** Queues the ACK/NACK decision; it is made when the reply is about to be transmitted. */
-  private queueDecision(m: Inbound): void {
+  private queueDecision(m: Inbound, notBefore?: number): void {
     if (m.done || m.decisionQueued) return;
     m.decisionQueued = true;
-    this.enqueue({ priority: 0, build: () => this.decide(m) });
+    this.enqueue({ priority: 0, build: () => this.decide(m), ...(notBefore !== undefined ? { notBefore } : {}) });
   }
 
   private decide(m: Inbound): Frame[] | null {
@@ -533,9 +594,9 @@ export class ReceiverLink {
   // -------------------------------------------------------------------------------------
   // Outbound queue and scheduling (SPEC §11)
 
-  private queueOnce(key: string, build: () => Frame[] | null): void {
+  private queueOnce(key: string, build: () => Frame[] | null, notBefore?: number): void {
     if (this.outbox.some((o) => o.key === key)) return;
-    this.enqueue({ priority: 0, key, build });
+    this.enqueue({ priority: 0, key, build, ...(notBefore !== undefined ? { notBefore } : {}) });
   }
 
   private enqueue(o: Outgoing): void {
@@ -557,11 +618,15 @@ export class ReceiverLink {
    */
   private takeReady(): Outgoing[] {
     if (this.inboundActive() && !this.current!.end) return [];
-    const replies = this.outbox.filter((o) => o.priority === 0);
+    const now = this.clock.now();
+    const due = (o: Outgoing) => (o.notBefore ?? 0) <= now;
+    const replies = this.outbox.filter((o) => o.priority === 0 && due(o));
     if (replies.length) {
-      this.outbox = this.outbox.filter((o) => o.priority !== 0);
+      this.outbox = this.outbox.filter((o) => !replies.includes(o));
       return replies;
     }
+    // A reply still waiting for its slot goes before return traffic, as replies always do.
+    if (this.outbox.some((o) => o.priority === 0)) return [];
     if (this.inboundActive()) return [];
     const next = this.outbox.find((o) => o.priority === 1);
     if (!next) return [];
@@ -583,8 +648,11 @@ export class ReceiverLink {
         }
         const batch = this.takeReady();
         if (batch.length === 0) {
-          // An inbound message is in progress: check again shortly.
-          await Promise.race([this.wake.wait(), sleep(this.clock, 500)]);
+          // An inbound message is in progress, or a reply waits for its slot: check again soon.
+          const now = this.clock.now();
+          const slot = Math.min(...this.outbox.map((o) => (o.notBefore ?? Infinity) - now));
+          const poll = Math.min(500, Math.max(20, this.t.idleMs), slot > 0 ? slot : Infinity);
+          await Promise.race([this.wake.wait(), sleep(this.clock, poll)]);
           continue;
         }
         const built: Array<{ o: Outgoing; frames: Frame[] }> = [];
@@ -603,7 +671,8 @@ export class ReceiverLink {
 
   private async transmit(framesIn: Frame[]): Promise<void> {
     const mtu = this.opts.transport.mtu;
-    const frames = framesIn.map((f) => this.copies.stamp(f));
+    // Every frame leaves signed with this phone's current address (A18).
+    const frames = framesIn.map((f) => this.copies.stamp({ ...f, peer: this.session.address }));
     const encoded = frames.map((f) => encodeFrame(f, mtu));
     const total = encoded.reduce((n, b) => n + b.length, 0);
     this.events.emit("sending", { active: true, bytes: total });

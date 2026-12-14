@@ -154,3 +154,18 @@ input.mono {
   background: var(--bg-glass);
   color: var(--dim);
 }
+
+/* A18: the roster of phones in the room */
+.roster { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.9rem; }
+.roster > .spacer { flex: 1; }
+.phone-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-family: var(--mono);
+  font-size: 0.6875rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--signal-soft);
+}
+.phone-tag.away { color: var(--wait); }

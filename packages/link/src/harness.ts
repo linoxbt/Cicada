@@ -86,6 +86,8 @@ export function createHarness(opts: HarnessOptions = {}) {
   const receiver = new ReceiverLink({
     transport: toReceiver,
     identity: opts.receiverIdentity ?? TEST_IDENTITY,
+    address: 1,
+    nonce: new Uint8Array([1, 2, 3, 4]),
     clock,
     random,
     ...(opts.timing ? { timing: opts.timing } : {}),

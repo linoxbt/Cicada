@@ -17,12 +17,12 @@ describe("docs/PROTOCOL.md examples", () => {
     const text = 'hdr=CardHeader("Register household","Flood relief, Ward 4")';
     const bytes = encodeFrame(frame({ dir: 0, type: FrameType.STMT, session: 0x5a, msgId: 1, seq: 1, payload: new TextEncoder().encode(text) }), 120);
     expect([...example("stmt")]).toEqual([...bytes]);
-    expect(bytes).toHaveLength(65);
+    expect(bytes).toHaveLength(66);
     expect(new TextDecoder().decode(decodeFrame(example("stmt"))!.payload)).toBe(text);
   });
 
   it("NACK frame", () => {
-    const bytes = encodeFrame(frame({ dir: 1, type: FrameType.NACK, session: 0x5a, msgId: 1, payload: encodeNack([3, 9], 14) }), 120);
+    const bytes = encodeFrame(frame({ dir: 1, type: FrameType.NACK, session: 0x5a, msgId: 1, peer: 7, payload: encodeNack([3, 9], 14) }), 120);
     expect([...example("nack")]).toEqual([...bytes]);
     expect(decodeNack(decodeFrame(example("nack"))!.payload)).toEqual([3, 9]);
   });

@@ -14,7 +14,7 @@ import { librarySpec } from "./prompt";
 import { Sessions } from "./sessions";
 import { DemoStore } from "./store";
 import { runTool, type ToolCallResult } from "./tools";
-import { runFix, runTurn, type TurnInput } from "./turn";
+import { runFix, runTurn, type TurnInput, userTurnText } from "./turn";
 
 /** The audio settings both apps use (A12), from .env; the phone gets the same values at build time. */
 export type LinkConfig = AudioConfig;
@@ -32,10 +32,12 @@ export interface AppDeps {
   log?: (line: string) => void;
 }
 
+// forkFrom (A18): a phone's own conversation, started from the room's the first time.
 const turnBody = z.union([
-  z.object({ sessionId: z.string().min(1).max(100), user: z.object({ text: z.string().min(1).max(4000) }) }),
+  z.object({ sessionId: z.string().min(1).max(100), forkFrom: z.string().min(1).max(100).optional(), user: z.object({ text: z.string().min(1).max(4000) }) }),
   z.object({
     sessionId: z.string().min(1).max(100),
+    forkFrom: z.string().min(1).max(100).optional(),
     action: z.object({ message: z.string().max(1000), context: z.unknown().optional(), formState: z.unknown().optional() }),
   }),
 ]);
@@ -85,7 +87,7 @@ export function createApp(deps: AppDeps) {
     const input = await body(c.req.raw, turnBody);
     if (input instanceof Response) return input;
     if (!deps.streamer) return c.json({ error: { code: "model_unavailable", message: "no model configured: set NEBIUS_API_KEY and NEBIUS_MODEL, or DEMO_REPLAY=1" } }, 503);
-    const session = sessions.get(input.sessionId);
+    const session = input.forkFrom ? sessions.fork(input.sessionId, input.forkFrom) : sessions.get(input.sessionId);
     if (session.busy) return c.json({ error: { code: "busy", message: "a turn is already running for this session" } }, 409);
     session.busy = true;
     const turn: TurnInput = "user" in input ? { user: input.user } : { action: input.action };
@@ -100,6 +102,7 @@ export function createApp(deps: AppDeps) {
           ...(deps.fallback ? { fallback: deps.fallback } : {}),
           onDelta: (text) => void stream.writeSSE({ event: "delta", data: JSON.stringify({ text }) }),
         });
+        sessions.propagate(input.sessionId, userTurnText(turn), done.program, done.mode);
         log(`turn ${done.mode} ${done.ms} ms tokens ${done.tokensIn ?? "?"} in / ${done.tokensOut ?? "?"} out${done.replayed ? ` (replayed: model ${done.replayed.reason})` : ""}`);
         await stream.writeSSE({ event: "done", data: JSON.stringify(done) });
       } catch (err) {

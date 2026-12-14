@@ -131,7 +131,7 @@ export async function runTrial(gg: GgwaveModule, opts: TrialOptions): Promise<Tr
   const laptop = new CountingSender(laptopAudio);
   const random = seeded(seed);
   const sender = new SenderLink({ transport: laptop, hello: { ...TEST_IDENTITY, protocolId: protocolId(config.protocol) }, clock, random });
-  const receiver = new ReceiverLink({ transport: phoneAudio, identity: TEST_IDENTITY, clock, random });
+  const receiver = new ReceiverLink({ transport: phoneAudio, identity: TEST_IDENTITY, address: 1, nonce: new Uint8Array([1, 2, 3, 4]), clock, random });
 
   // First pass: decoded by the phone before the laptop sent that frame a second time.
   const firstPass = new Set<string>();

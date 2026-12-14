@@ -1,4 +1,10 @@
-// The sender's link engine (laptop). SPEC §9 Rules, §11 Scheduling, A5.
+// The sender's link engine (laptop). SPEC §9 Rules, §11 Scheduling, A5, A18.
+//
+// A18, many phones: a message goes to every phone (peer 0) or to one phone's address. Each
+// phone answers END with its own ACK or NACK, and the engine keeps them apart: a message is
+// done once every phone expected to answer has ACKed. NACKs from several phones are served by
+// one resend round (the union of what they miss). A phone that leaves two messages in a row
+// unanswered stops being waited for until it is heard again.
 //
 // One pump serves the transmit queue in the A5 order: a resend round for a NACKed message,
 // then replies to the receiver (ACK, RPC_RESULT), then the next new message. The frames of
@@ -8,9 +14,12 @@
 // retransmit store (last 5 messages) so late NACKs can still be served.
 
 import {
+  ALL_PHONES,
+  ErrorCode,
   type Frame,
   FragmentBuffer,
   FrameType,
+  type Hash4,
   type Hello,
   ProtocolError,
   SENDER_DIR,
@@ -23,14 +32,17 @@ import {
   decodeNack,
   encodeAVariants,
   encodeEnd,
+  encodeError,
   encodeFrame,
   encodeHello,
   encodeJson,
   encodeJsonVariants,
   fragmentFrames,
   frame,
+  hash4Hex,
   isReplyTo,
   MAX_STATEMENTS,
+  maxPayload,
   programHashSync,
 } from "@cicada/protocol";
 import { type Clock, type TimerHandle, type Transport, realClock, sleep } from "@cicada/transport";
@@ -50,8 +62,10 @@ export interface OutStatement {
 export interface SenderEvents extends Record<string, unknown> {
   frame: { direction: FrameDirection; frame: Frame; bytes: number; at: number };
   rejected: { bytes: number; at: number };
-  /** The receiver confirmed the session with HELLO_ACK ok = 1. */
+  /** The first phone confirmed the session with HELLO_ACK ok = 1 (or answered at all). */
   synced: { session: number };
+  /** A18: a phone joined the roster (`joined`), or moved off a taken address (`moved`). */
+  phone: { address: number; nonce: Hash4 | null; joined: boolean };
   /** HELLO_ACK ok = 0: blocking "Receiver has a different Cicada version". Nothing more is sent. */
   blocked: { session: number };
   /** A statement is about to be transmitted for the first time. */
@@ -60,24 +74,25 @@ export interface SenderEvents extends Record<string, unknown> {
   statementSent: { msgId: number; seq: number; name: string; bytes: number; frames: number };
   /** A statement that cannot be sent (too large, error 0x04). It gets no seq. */
   statementDropped: { msgId: number; name: string; reason: string };
-  /** END went out (first time); the message is fully transmitted once. */
-  ended: { msgId: number; count: number; bytes: number };
-  acked: { msgId: number };
-  nacked: { msgId: number; missing: number[] };
-  /** The ACK window closed without an answer. */
-  unanswered: { msgId: number };
-  /** An ACTION from the phone, after the ACK is queued. Emitted once per msgId. */
-  action: { msgId: number; payload: unknown };
-  /** A tool call from the phone. Answer with sendRpcResult. Emitted once per call key. */
-  rpcCall: { msgId: number; callId: number; key: string; name: string; args: unknown };
+  /** END went out (first time); the message is fully transmitted once. `to`: 0 = every phone. */
+  ended: { msgId: number; count: number; bytes: number; to: number };
+  /** `peer` has the whole message (or gave up asking). */
+  acked: { msgId: number; peer: number };
+  nacked: { msgId: number; peer: number; missing: number[] };
+  /** The ACK window closed and these phones never answered (empty: no phone is known yet). */
+  unanswered: { msgId: number; peers: number[] };
+  /** An ACTION from a phone, after the ACK is queued. Emitted once per (peer, msgId). */
+  action: { peer: number; msgId: number; payload: unknown };
+  /** A tool call from a phone. Answer with sendRpcResult. Emitted once per call key. */
+  rpcCall: { peer: number; msgId: number; callId: number; key: string; name: string; args: unknown };
   error: { code: number; text: string; source: "remote" | "local" };
   sending: { active: boolean; bytes: number };
 }
 
 export interface SenderLinkOptions {
   transport: Transport;
-  /** HELLO contents (library hash, dictionary, protocol id); frameMax comes from the transport. */
-  hello: Omit<Hello, "frameMax">;
+  /** HELLO contents (library hash, dictionary, protocol id); frameMax comes from the transport, phones from the roster. */
+  hello: Omit<Hello, "frameMax" | "phones">;
   clock?: Clock;
   random?: () => number;
   timing?: Partial<LinkTiming>;
@@ -85,6 +100,8 @@ export interface SenderLinkOptions {
 
 interface Stored {
   msgId: number;
+  /** 0: every phone. Otherwise the one phone it is for. */
+  to: number;
   /** Each statement's frames in its smaller encoding (the first pass)... */
   frames: Map<number, Frame[]>;
   /** ...and in the other one, for every other retransmission (A16); null if it does not fit. */
@@ -92,17 +109,22 @@ interface Stored {
   /** Transmissions of each statement so far. */
   sends: Map<number, number>;
   end: Frame | null;
-  /** NACKs received for this message; each resend round sends one more copy (max 3). */
-  nacks: number;
-  /** The last NACK handled, as `seq:bitmap`: the same copy heard twice is one NACK (A16 copy numbers). */
-  lastNack: string | null;
-  /** The receiver ACKed: it has everything, or gave up. No more resends. */
-  acked: boolean;
+  /** END's payload fields, to build an END for one phone or with another reply spread. */
+  endInfo: { count: number; mode: 0 | 1; programHash: Hash4 } | null;
+  /** Phones that must ACK before the message is done. Grows when an unknown phone answers. */
+  expected: Set<number>;
+  /** NACKs received from each phone; each resend round sends one more copy (max 3). */
+  nacks: Map<number, number>;
+  /** Each phone's last NACK, as `seq:bitmap`: the same copy heard twice is one NACK (A16 copy numbers). */
+  lastNack: Map<number, string>;
+  /** Phones that ACKed: they have everything, or gave up. */
+  acked: Set<number>;
 }
 
 interface Outbound {
   msgId: number;
   patch: boolean;
+  to: number;
   queue: SendQueue<OutStatement>;
   texts: string[];
   stored: Stored;
@@ -145,9 +167,10 @@ export class SenderLink {
   private readonly store = new Map<number, Stored>();
   private messages: Outbound[] = [];
   private jobs: Job[] = [];
-  /** The ACK window currently open, if any. */
-  private window: { msgId: number; answered: boolean; close: () => void } | null = null;
+  /** The ACK window currently open, if any: who it waits for and who answered in it. */
+  private window: { msgId: number; heard: Set<number>; waitFor: Set<number> | null; close: () => void } | null = null;
   private answeredMsgIds = new Set<number>();
+  private lastSend = 0;
   /** Inbound return traffic: reassembly and what was already handled. */
   private inbound = new Map<string, FragmentBuffer>();
   private copies = new CopyCounter();
@@ -172,6 +195,16 @@ export class SenderLink {
     return !this.session.needsHello && !this.session.blocked;
   }
 
+  /** A18: addresses of the phones heard in this session that are still answering. */
+  get phones(): number[] {
+    return this.session.present();
+  }
+
+  /** A18: every phone heard in this session, including ones that went quiet. */
+  get roster(): number[] {
+    return [...this.session.roster.keys()];
+  }
+
   get blocked(): boolean {
     return this.session.blocked;
   }
@@ -193,6 +226,26 @@ export class SenderLink {
     );
     await this.opts.transport.start();
     void this.pump();
+    if (this.t.beaconMs > 0) void this.beacon();
+  }
+
+  /**
+   * A HELLO roll call: every phone that hears it answers with HELLO_ACK, spread over a few
+   * more reply slots than there are known phones, so new ones have room to answer.
+   */
+  rollCall(): void {
+    if (this.session.blocked) return;
+    this.queueReply("roll-call", [this.helloFrame(Math.min(255, this.session.present().length + 2))]);
+  }
+
+  /** Fast links: a roll call whenever the link has been idle for beaconMs. */
+  private async beacon(): Promise<void> {
+    while (this.running) {
+      await sleep(this.clock, this.t.beaconMs);
+      if (!this.running) return;
+      const idle = this.messages.length === 0 && this.jobs.length === 0 && !this.window;
+      if (idle && this.clock.now() - this.lastSend >= this.t.beaconMs) this.rollCall();
+    }
   }
 
   stop(): void {
@@ -223,17 +276,31 @@ export class SenderLink {
     this.wake.notify();
   }
 
-  /** Starts a new outbound message (program or patch). */
-  open(opts: { patch: boolean }): OutboundMessage {
+  /** Starts a new outbound message (program or patch), for every phone or for one (`to`). */
+  open(opts: { patch: boolean; to?: number }): OutboundMessage {
     const msgId = this.session.msgIds.next();
+    const to = opts.to ?? ALL_PHONES;
     let markSent!: () => void;
     const sent = new Promise<void>((r) => (markSent = r));
     const m: Outbound = {
       msgId,
       patch: opts.patch,
+      to,
       queue: new SendQueue<OutStatement>(),
       texts: [],
-      stored: { msgId, frames: new Map(), alt: new Map(), sends: new Map(), end: null, nacks: 0, lastNack: null, acked: false },
+      stored: {
+        msgId,
+        to,
+        frames: new Map(),
+        alt: new Map(),
+        sends: new Map(),
+        end: null,
+        endInfo: null,
+        expected: new Set(),
+        nacks: new Map(),
+        lastNack: new Map(),
+        acked: new Set(),
+      },
       ended: false,
       more: new Signal(),
       sent,
@@ -259,16 +326,16 @@ export class SenderLink {
   }
 
   /** A whole message at once. Resolves when its END has been sent. */
-  send(statements: readonly OutStatement[], opts: { patch: boolean }): { msgId: number; sent: Promise<void> } {
+  send(statements: readonly OutStatement[], opts: { patch: boolean; to?: number }): { msgId: number; sent: Promise<void> } {
     const m = this.open(opts);
     for (const s of statements) m.push(s);
     return { msgId: m.msgId, sent: m.end() };
   }
 
-  /** Answers a tool call; the result is cached so a repeated RPC_CALL gets it again. */
-  sendRpcResult(msgId: number, callId: number, body: { ok: true; d: unknown } | { ok: false; e: string }): void {
-    const key = callKey(this.session.session, msgId, callId);
-    const header = { dir: SENDER_DIR, type: FrameType.RPC_RESULT, session: this.session.session, msgId, seq: callId, patch: false } as const;
+  /** Answers a phone's tool call; the result is cached so a repeated RPC_CALL gets it again. */
+  sendRpcResult(peer: number, msgId: number, callId: number, body: { ok: true; d: unknown } | { ok: false; e: string }): void {
+    const key = callKey(this.session.session, peer, msgId, callId);
+    const header = { dir: SENDER_DIR, type: FrameType.RPC_RESULT, session: this.session.session, msgId, seq: callId, patch: false, peer } as const;
     const variants: Frame[][] = [];
     for (const enc of encodeJsonVariants(body)) {
       try {
@@ -302,24 +369,35 @@ export class SenderLink {
     }
     this.events.emit("frame", { direction: "in", frame: f, bytes: bytes.length, at });
     const wasSynced = this.synced;
-    const d = this.session.handle(f);
+    const d = this.session.handle(f, at);
     if (d.kind === "drop") return;
     if (d.kind === "version-mismatch") {
       this.events.emit("blocked", { session: f.session });
       this.wake.notify();
       return;
     }
+    if (d.kind === "address-taken") {
+      // Two phones on one address: the newcomer (this nonce) picks another and answers again.
+      const payload = encodeError({ code: ErrorCode.ADDRESS_TAKEN, text: hash4Hex(d.nonce) }, maxPayload(this.opts.transport.mtu));
+      const err = frame({ dir: SENDER_DIR, type: FrameType.ERROR, session: this.session.session, msgId: 0, peer: d.peer, payload });
+      this.queueReply(`taken:${d.peer}:${hash4Hex(d.nonce)}`, [err]);
+      return;
+    }
     if (!wasSynced && this.synced) this.events.emit("synced", { session: f.session });
+    if (d.joined) this.events.emit("phone", { address: d.peer, nonce: this.session.roster.get(d.peer)?.nonce ?? null, joined: true });
     if (d.kind === "synced") return;
 
     switch (f.type) {
       case FrameType.ACK:
         if (this.isAnswerToStored(f)) {
-          // Resends still queued from earlier NACKs are moot now; they would only hold up the
-          // receiver's own frames (its tool calls wait for a quiet channel).
-          this.store.get(f.msgId)!.acked = true;
-          this.jobs = this.jobs.filter((j) => !(j.kind === "resend" && j.msgId === f.msgId));
-          this.answer(f.msgId, () => this.events.emit("acked", { msgId: f.msgId }));
+          const stored = this.store.get(f.msgId)!;
+          if (stored.to === ALL_PHONES) stored.expected.add(f.peer);
+          const first = !stored.acked.has(f.peer);
+          stored.acked.add(f.peer);
+          // Resends still queued from earlier NACKs are moot once every phone has it; they
+          // would only hold up the phones' own frames (tool calls wait for a quiet channel).
+          if (this.isDone(stored)) this.jobs = this.jobs.filter((j) => !(j.kind === "resend" && j.msgId === f.msgId));
+          this.answer(f.msgId, f.peer, () => first && this.events.emit("acked", { msgId: f.msgId, peer: f.peer }));
         }
         return;
       case FrameType.NACK:
@@ -342,16 +420,33 @@ export class SenderLink {
   }
 
   private isAnswerToStored(f: Frame): boolean {
-    return isReplyTo(f, SENDER_DIR, f.msgId, [FrameType.ACK, FrameType.NACK]) && this.store.has(f.msgId);
+    if (!isReplyTo(f, SENDER_DIR, f.msgId, [FrameType.ACK, FrameType.NACK])) return false;
+    const stored = this.store.get(f.msgId);
+    return !!stored && (stored.to === ALL_PHONES || stored.to === f.peer);
   }
 
-  private answer(msgId: number, emit: () => void): void {
+  /** Phones still owed the whole message. */
+  private outstanding(stored: Stored): number[] {
+    return [...stored.expected].filter((p) => !stored.acked.has(p));
+  }
+
+  /** Every phone it was expected to reach has ACKed. No more resends. */
+  private isDone(stored: Stored): boolean {
+    return stored.expected.size > 0 && this.outstanding(stored).length === 0;
+  }
+
+  private hasResend(msgId: number): boolean {
+    return this.jobs.some((j) => j.kind === "resend" && j.msgId === msgId);
+  }
+
+  private answer(msgId: number, peer: number, emit: () => void): void {
     this.answeredMsgIds.add(msgId);
     emit();
-    if (this.window?.msgId === msgId) {
-      this.window.answered = true;
-      this.window.close();
-    }
+    const w = this.window;
+    if (w?.msgId !== msgId) return;
+    w.heard.add(peer);
+    // Close as soon as everyone it waits for has spoken; with nobody known, the first answer.
+    if (!w.waitFor || [...w.waitFor].every((p) => w.heard.has(p))) w.close();
   }
 
   private onNack(f: Frame): void {
@@ -361,11 +456,12 @@ export class SenderLink {
     // same transmission heard twice (an echo, or a duplicating channel). Answering it would cost
     // a whole extra resend round and raise the copy count for nothing.
     const id = `${f.seq}:${[...f.payload].join(",")}`;
-    if (stored.lastNack === id || stored.acked) return;
-    stored.lastNack = id;
+    if (stored.lastNack.get(f.peer) === id || stored.acked.has(f.peer)) return;
+    stored.lastNack.set(f.peer, id);
+    if (stored.to === ALL_PHONES) stored.expected.add(f.peer);
     const seqs = missing.filter((s) => stored.frames.has(s));
-    stored.nacks++;
-    this.answer(f.msgId, () => this.events.emit("nacked", { msgId: f.msgId, missing }));
+    stored.nacks.set(f.peer, (stored.nacks.get(f.peer) ?? 0) + 1);
+    this.answer(f.msgId, f.peer, () => this.events.emit("nacked", { msgId: f.msgId, peer: f.peer, missing }));
     const pending = this.jobs.find((j): j is Extract<Job, { kind: "resend" }> => j.kind === "resend" && j.msgId === f.msgId);
     if (pending) for (const s of seqs) pending.seqs.add(s);
     else this.jobs.push({ kind: "resend", msgId: f.msgId, seqs: new Set(seqs) });
@@ -373,11 +469,12 @@ export class SenderLink {
   }
 
   private onAction(f: Frame): void {
-    const key = `A:${f.msgId}`;
+    // Each phone counts its own msgIds, so the phone's address is part of the key.
+    const key = `A:${f.peer}:${f.msgId}`;
     let buf = this.inbound.get(key);
-    const ack = frame({ dir: SENDER_DIR, type: FrameType.ACK, session: this.session.session, msgId: f.msgId });
+    const ack = frame({ dir: SENDER_DIR, type: FrameType.ACK, session: this.session.session, msgId: f.msgId, peer: f.peer });
     if (buf?.complete) {
-      this.queueReply(`ack:${f.msgId}`, [ack]); // a retry: our ACK was lost
+      this.queueReply(`ack:${f.peer}:${f.msgId}`, [ack]); // a retry: our ACK was lost
       return;
     }
     if (!buf) this.remember(key, (buf = new FragmentBuffer()));
@@ -389,12 +486,12 @@ export class SenderLink {
       this.events.emit("error", { code: 0, text: "ACTION could not be decoded", source: "local" });
       return;
     }
-    this.queueReply(`ack:${f.msgId}`, [ack]);
-    this.events.emit("action", { msgId: f.msgId, payload });
+    this.queueReply(`ack:${f.peer}:${f.msgId}`, [ack]);
+    this.events.emit("action", { peer: f.peer, msgId: f.msgId, payload });
   }
 
   private onRpcCall(f: Frame): void {
-    const key = callKey(this.session.session, f.msgId, f.seq);
+    const key = callKey(this.session.session, f.peer, f.msgId, f.seq);
     let buf = this.inbound.get(`R:${key}`);
     if (buf?.complete) {
       // A retry: the result was lost. Send it in the other encoding this time (A16).
@@ -411,7 +508,7 @@ export class SenderLink {
       this.events.emit("error", { code: 0, text: "RPC_CALL could not be decoded", source: "local" });
       return;
     }
-    this.events.emit("rpcCall", { msgId: f.msgId, callId: f.seq, key, name: body.n, args: body.a ?? {} });
+    this.events.emit("rpcCall", { peer: f.peer, msgId: f.msgId, callId: f.seq, key, name: body.n, args: body.a ?? {} });
   }
 
   private remember(key: string, buf: FragmentBuffer): void {
@@ -472,9 +569,37 @@ export class SenderLink {
     }
   }
 
-  private helloFrame(): Frame {
-    const payload = encodeHello({ ...this.opts.hello, frameMax: this.opts.transport.mtu });
+  /** HELLO to every phone; `phones` is the reply spread (default: the phones expected to answer). */
+  private helloFrame(phones = this.replySpread()): Frame {
+    const payload = encodeHello({ ...this.opts.hello, frameMax: this.opts.transport.mtu, phones });
     return frame({ dir: SENDER_DIR, type: FrameType.HELLO, session: this.session.session, msgId: 0, payload });
+  }
+
+  /** How many phones will answer a frame to every phone: the present ones, at least 1. */
+  private replySpread(): number {
+    return Math.max(1, Math.min(255, this.session.present().length));
+  }
+
+  /**
+   * END for a round. One phone left to answer: addressed to it, so the others (which re-ACK
+   * every END they hear) stay quiet. Otherwise to everyone the message was for.
+   */
+  private endFor(stored: Stored, targets: number[] = this.outstanding(stored)): Frame {
+    const to = stored.to !== ALL_PHONES ? stored.to : targets.length === 1 ? targets[0]! : ALL_PHONES;
+    const phones = to === ALL_PHONES ? this.replySpread() : 1;
+    return frame({
+      dir: SENDER_DIR,
+      type: FrameType.END,
+      session: this.session.session,
+      msgId: stored.msgId,
+      peer: to,
+      payload: encodeEnd({ ...stored.endInfo!, phones }),
+    });
+  }
+
+  /** How long to listen for answers to an END that `phones` phones will reply to. */
+  private windowMs(phones: number): number {
+    return this.t.ackWindowMs + Math.max(0, phones - 1) * this.t.replySlotMs;
   }
 
   private async sendMessage(m: Outbound): Promise<void> {
@@ -485,7 +610,10 @@ export class SenderLink {
       if (started) return;
       started = true;
       this.events.emit("sending", { active: true, bytes: 0 });
-      if (this.session.needsHello) await this.transmitOne(this.helloFrame(), false);
+      // With several phones in the room, one more may be listening that missed every HELLO so
+      // far (it drops all frames until it hears one): each message to everyone opens with one.
+      const room = m.to === ALL_PHONES && this.session.roster.size >= 2;
+      if (this.session.needsHello || room) await this.transmitOne(this.helloFrame(), false);
     };
 
     this.keep(m.stored);
@@ -499,7 +627,7 @@ export class SenderLink {
         }
         const [enc, other] = encodeAVariants(stmt.text);
         const seq = m.texts.length;
-        const header = { dir: SENDER_DIR, type: FrameType.STMT, session, msgId: m.msgId, seq, patch: m.patch } as const;
+        const header = { dir: SENDER_DIR, type: FrameType.STMT, session, msgId: m.msgId, seq, patch: m.patch, peer: m.to } as const;
         let frames: Frame[];
         try {
           frames = fragmentFrames({ ...header, codec: enc.codec }, enc.bytes, mtu);
@@ -533,24 +661,20 @@ export class SenderLink {
     if (!this.running || this.session.session !== session) return;
 
     await begin();
-    const end = frame({
-      dir: SENDER_DIR,
-      type: FrameType.END,
-      session,
-      msgId: m.msgId,
-      payload: encodeEnd({ count: m.texts.length, mode: m.patch ? 1 : 0, programHash: programHashSync(m.texts) }),
-    });
-    m.stored.end = end;
+    m.stored.endInfo = { count: m.texts.length, mode: m.patch ? 1 : 0, programHash: programHashSync(m.texts) };
+    m.stored.expected = new Set(m.to !== ALL_PHONES ? [m.to] : this.session.present());
+    const end = (m.stored.end = this.endFor(m.stored, m.to !== ALL_PHONES ? [m.to] : []));
     // A receiver that missed every HELLO so far still adopts the session here, then asks for
     // what it is missing when END arrives.
     if (this.session.needsHello && m.texts.length > 1) await this.transmitOne(this.helloFrame(), true);
     bytes += await this.transmitOne(end, true);
     this.events.emit("sending", { active: false, bytes });
-    this.events.emit("ended", { msgId: m.msgId, count: m.texts.length, bytes });
+    this.events.emit("ended", { msgId: m.msgId, count: m.texts.length, bytes, to: m.to });
     m.markSent();
     if (this.messages[0] === m) this.messages.shift();
 
-    if (await this.awaitWindow(m.msgId)) return;
+    await this.awaitWindow(m.stored);
+    if (this.isDone(m.stored) || this.hasResend(m.msgId)) return;
     if (!this.session.needsHello) {
       await this.probe(m.msgId);
       return;
@@ -560,13 +684,13 @@ export class SenderLink {
     // arrive. If nothing comes, it probably missed HELLO and dropped every frame: send the
     // whole message again, with HELLO, a few times.
     const unanswered = () => this.session.needsHello && !this.answeredMsgIds.has(m.msgId);
-    if (this.running && this.session.session === session && unanswered()) await this.awaitWindow(m.msgId, this.stallAnswerMs());
+    if (this.running && this.session.session === session && unanswered()) await this.awaitWindow(m.stored, this.stallAnswerMs());
     for (let round = 0; round < this.t.maxBlindRounds; round++) {
       if (!this.running || this.session.session !== session || !unanswered()) return;
       await this.channel.quiet(this.t.senderGuardMs, () => this.running);
       await this.transmit([this.helloFrame(), ...[...m.stored.frames.keys()].flatMap((s) => this.nextFrames(m.stored, s)), end]);
-      await this.awaitWindow(m.msgId);
-      if (this.running && this.session.session === session && unanswered()) await this.awaitWindow(m.msgId, this.stallAnswerMs());
+      await this.awaitWindow(m.stored);
+      if (this.running && this.session.session === session && unanswered()) await this.awaitWindow(m.stored, this.stallAnswerMs());
     }
   }
 
@@ -578,15 +702,19 @@ export class SenderLink {
    */
   private async resend(msgId: number, seqs: Set<number>): Promise<void> {
     const stored = this.store.get(msgId);
-    if (!stored?.end || stored.acked) return;
-    const copies = Math.min(MAX_RESEND_COPIES, Math.max(1, stored.nacks));
+    if (!stored?.end || this.isDone(stored)) return;
+    // The phone on the worst channel sets the pace: copies follow its NACK count.
+    const worst = Math.max(1, ...[...stored.nacks.entries()].filter(([p]) => !stored.acked.has(p)).map(([, n]) => n));
+    const copies = Math.min(MAX_RESEND_COPIES, worst);
     const order = [...seqs].filter((s) => stored.frames.has(s)).sort((a, b) => a - b);
+    const end = this.endFor(stored);
     const frames: Frame[] = [];
     for (let i = 0; i < copies; i++) frames.push(...order.flatMap((s) => this.nextFrames(stored, s)));
-    for (let i = 0; i < copies; i++) frames.push(stored.end);
-    await this.transmit(frames, () => stored.acked);
-    if (stored.acked) return;
-    if (!(await this.awaitWindow(msgId))) await this.probe(msgId);
+    for (let i = 0; i < copies; i++) frames.push(end);
+    await this.transmit(frames, () => this.isDone(stored));
+    if (this.isDone(stored)) return;
+    await this.awaitWindow(stored);
+    if (!this.isDone(stored) && !this.hasResend(msgId)) await this.probe(msgId);
   }
 
   /**
@@ -611,11 +739,17 @@ export class SenderLink {
     for (let n = 1; n <= this.t.maxEndProbes; n++) {
       const stored = this.store.get(msgId);
       if (!this.running || this.session.session !== session || !stored?.end) return;
-      if (this.jobs.some((j) => j.kind === "resend" && j.msgId === msgId)) return; // a late NACK arrived
+      if (this.hasResend(msgId) || this.isDone(stored)) return; // a late NACK or ACK arrived
       await this.channel.quiet(this.t.senderGuardMs, () => this.running);
-      await this.transmit(Array.from({ length: n }, () => stored.end!));
-      if (await this.awaitWindow(msgId)) return;
+      const end = this.endFor(stored);
+      await this.transmit(Array.from({ length: n }, () => end));
+      await this.awaitWindow(stored);
+      if (this.isDone(stored) || this.hasResend(msgId)) return;
     }
+    // Still silent: those phones have probably gone. Two messages like this and the laptop
+    // stops waiting for them (they rejoin the moment they are heard again).
+    const stored = this.store.get(msgId);
+    if (stored && this.session.session === session) for (const p of this.outstanding(stored)) this.session.missed(p);
   }
 
   /** Keeps a message's frames for late NACKs: the last 5 messages. */
@@ -633,10 +767,15 @@ export class SenderLink {
   }
 
   /**
-   * Listens up to 6 s for ACK/NACK; resolves whether one came. If the receiver is mid-reply
-   * when time is up, waits for it.
+   * Listens for ACK/NACK: 6 s, plus one reply slot for each phone after the first. Closes early
+   * once every phone still owed the message has answered (with nobody known yet, the first
+   * answer). Resolves whether anyone answered. If a phone is mid-reply when time is up, waits.
    */
-  private awaitWindow(msgId: number, ms: number = this.t.ackWindowMs): Promise<boolean> {
+  private awaitWindow(stored: Stored, ms?: number): Promise<boolean> {
+    const msgId = stored.msgId;
+    const owed = this.outstanding(stored);
+    const waitFor = owed.length ? new Set(owed) : null;
+    const length = ms ?? this.windowMs(stored.to === ALL_PHONES ? (waitFor?.size ?? 1) : 1);
     return new Promise((resolve) => {
       let timer: TimerHandle | null = null;
       let closed = false;
@@ -646,20 +785,22 @@ export class SenderLink {
         this.clock.clearTimeout(timer);
         let answered = false;
         if (this.window?.msgId === msgId) {
-          answered = this.window.answered;
-          if (!answered) this.events.emit("unanswered", { msgId });
+          const heard = this.window.heard;
+          answered = heard.size > 0;
+          const silent = waitFor ? [...waitFor].filter((p) => !heard.has(p)) : [];
+          if (!answered || silent.length) this.events.emit("unanswered", { msgId, peers: silent });
           this.window = null;
         }
         resolve(answered);
       };
-      this.window = { msgId, answered: false, close };
+      this.window = { msgId, heard: new Set(), waitFor, close };
       const expire = async () => {
         while (this.channel.busy && !closed && this.running) await this.channel.changed();
         // A reply that just finished is delivered right after the channel goes quiet.
         await sleep(this.clock, 50);
         close();
       };
-      timer = this.clock.setTimeout(() => void expire(), ms);
+      timer = this.clock.setTimeout(() => void expire(), length);
     });
   }
 
@@ -685,7 +826,8 @@ export class SenderLink {
       this.events.emit("error", { code: 0, text: `send failed: ${String(err)}`, source: "local" });
       return 0;
     }
-    this.events.emit("frame", { direction: "out", frame: f, bytes: bytes.length, at: this.clock.now() });
+    this.lastSend = this.clock.now();
+    this.events.emit("frame", { direction: "out", frame: f, bytes: bytes.length, at: this.lastSend });
     return bytes.length;
   }
 }

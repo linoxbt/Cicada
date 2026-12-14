@@ -21,6 +21,7 @@ import type { AudioTransport } from "@cicada/transport-audio";
 import { ScreenWakeLock, type WebAudioIO, createWebAudioTransport } from "@cicada/transport-audio/web";
 import { type AudioConfig, audioConfigFromQuery } from "@cicada/transport-audio/config";
 import { protocolLabel } from "@cicada/transport-audio/protocols";
+import { type PhoneIdentity, loadIdentity, saveIdentity } from "./identity";
 import { browserStorage, clear, load, type Saved, save } from "./persist";
 import { FLASH_MS, resumeFlashes, type Status, type StatusInput, statusOf } from "./status";
 
@@ -97,6 +98,8 @@ export interface Snapshot {
   chips: Chip[];
   frames: FrameEntry[];
   session: number | null;
+  /** A18: this phone's address in the room (1-254). */
+  address: number;
   /** A short note over the screen, such as "Link saved for later" (SPEC §13). */
   toast: string | null;
   versions: { library: string; dictionary: string };
@@ -114,6 +117,8 @@ export class Phone {
   private readonly program: ReceiverProgram;
   /** Where the phone saves its screen, form and session (SPEC §12); null: not saved. */
   private readonly storage: ReturnType<typeof browserStorage>;
+  /** A18: this phone's address and nonce, kept across reloads and builds. */
+  private identity: PhoneIdentity;
   /** What the last visit saved, until open() has checked it belongs to this build. */
   private restored: Saved | null;
   private formState: Record<string, unknown> = {};
@@ -138,6 +143,7 @@ export class Phone {
     storage: ReturnType<typeof browserStorage> = browserStorage(),
   ) {
     this.storage = storage;
+    this.identity = loadIdentity(storage);
     this.restored = load(storage);
     this.program = new ReceiverProgram(this.restored?.program ?? "");
     this.formState = this.restored?.formState ?? {};
@@ -161,6 +167,7 @@ export class Phone {
       chips: [],
       frames: [],
       session: this.restored?.session ?? null,
+      address: this.identity.address,
       toast: null,
       versions: { library: "", dictionary: `#${DICT_ID} ${DICT_SHA256.slice(0, 8)}` },
       error: null,
@@ -243,6 +250,8 @@ export class Phone {
       transport,
       identity: { libHash: hash4FromHex(lib.sha256), dictId: DICT_ID, dictHash: hash4FromHex(DICT_SHA256) },
       persistedSession: this.restored?.session ?? null,
+      address: this.identity.address,
+      nonce: this.identity.nonce,
     });
     this.transport = transport;
     this.link = link;
@@ -357,7 +366,9 @@ export class Phone {
       if (e.direction === "in" && e.frame.dir === 1) return; // our own echo
       this.log(e.direction, e.frame, e.bytes);
       if (e.direction === "out") this.set({ bytesOut: this.snap.bytesOut + e.bytes });
-      else if (e.ignored) {
+      else if (e.ignored === "other-peer") {
+        // For another phone in the room (A18): nothing to show, nothing to count.
+      } else if (e.ignored) {
         // Heard, but unusable until the laptop's next HELLO: say so instead of counting it.
         this.setStatus({ unsyncedAt: Date.now() });
       } else if (e.frame.dir === 0 && (e.frame.type === FrameType.STMT || e.frame.type === FrameType.END)) {
@@ -366,6 +377,12 @@ export class Phone {
         this.begin(e.frame.msgId);
         this.set({ bytesIn: this.snap.bytesIn + e.bytes });
       }
+    });
+    link.events.on("address", (e) => {
+      // Another phone had this address: the link picked a new one (A18). Keep it for next time.
+      this.identity = { address: e.address, nonce: link.nonce };
+      saveIdentity(this.storage, this.identity);
+      this.set({ address: e.address });
     });
     link.events.on("session", (e) => {
       if (e.reset) {

@@ -1,4 +1,4 @@
-// @cicada/protocol: Cicada wire protocol v1 (SPEC §9, §10).
+// @cicada/protocol: Cicada wire protocol v2 (SPEC §9, §10, A18).
 export * from "./crc8";
 export * from "./errors";
 export * from "./frames";

@@ -53,7 +53,11 @@ export function App({ model }: { model: SenderConsole }) {
         </h2>
         <Hud s={s} />
         <h2 className="label">
-          <span className="n">05</span> Frames
+          <span className="n">05</span> Phones
+        </h2>
+        <Roster s={s} model={model} />
+        <h2 className="label">
+          <span className="n">06</span> Frames
         </h2>
         <FrameLog s={s} />
         <div className="row">
@@ -65,6 +69,25 @@ export function App({ model }: { model: SenderConsole }) {
         <LoseStatement s={s} model={model} />
       </section>
       <Coordinates s={s} />
+    </div>
+  );
+}
+
+/** A18: every phone heard in this session, and a roll call for ones that started late. */
+function Roster({ s, model }: { s: Snapshot; model: SenderConsole }) {
+  return (
+    <div className="roster" data-testid="roster">
+      {s.phones.length === 0 && <span className="label">No phone has answered yet</span>}
+      {s.phones.map((p) => (
+        <span key={p.address} className={`phone-tag ${p.state}`} title={`${p.acked} messages confirmed${p.current ? ", has the room's screen" : ""}`}>
+          <span className={`dot ${p.state === "ok" ? "on" : ""}`} /> Phone {p.address}
+          {p.state === "away" ? " · away" : p.current ? "" : " · behind"}
+        </span>
+      ))}
+      <span className="spacer" />
+      <button className="btn" onClick={() => model.findPhones()} disabled={!s.health || s.blocked}>
+        Find phones
+      </button>
     </div>
   );
 }
@@ -113,7 +136,7 @@ function TopBar({ s, model }: { s: Snapshot; model: SenderConsole }) {
         </span>
         <span className={`pill ${s.blocked ? "bad" : s.synced ? "live" : ""}`}>
           <span className={`dot ${s.synced && !s.blocked ? "on" : ""}`} />
-          {s.blocked ? "Version mismatch" : s.synced ? "Phone in sync" : "Waiting for phone"}
+          {s.blocked ? "Version mismatch" : !s.synced ? "Waiting for phone" : s.phones.length > 1 ? `${s.phones.filter((p) => p.state === "ok").length} phones in sync` : "Phone in sync"}
         </span>
       </div>
       <div className="controls">

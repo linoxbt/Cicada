@@ -27,6 +27,17 @@ export interface LinkTiming {
   returnRetryMs: number;
   /** Receiver: a tool call fails after this long. */
   rpcTimeoutMs: number;
+  /**
+   * A18: one reply slot. When several phones answer the same HELLO or END, each waits a random
+   * whole number of slots (0 to phones - 1) first, and the laptop listens that much longer.
+   */
+  replySlotMs: number;
+  /**
+   * Sender: when idle, a HELLO roll call this often, so a phone that starts listening late
+   * joins by itself. 0 turns it off (sound: every HELLO costs air time; the console has a
+   * "Find phones" button instead).
+   */
+  beaconMs: number;
 }
 
 export const DEFAULT_TIMING: LinkTiming = {
@@ -44,4 +55,29 @@ export const DEFAULT_TIMING: LinkTiming = {
   returnRetries: 3,
   returnRetryMs: 5000,
   rpcTimeoutMs: 45_000,
+  replySlotMs: 2500,
+  beaconMs: 0,
+};
+
+/**
+ * A18: links with no air time to save (Wi-Fi, Bluetooth). Frames take microseconds, nothing
+ * collides, so the waits shrink to what the network round trip needs.
+ */
+export const FAST_TIMING: LinkTiming = {
+  frameGapMs: 0,
+  ackWindowMs: 1500,
+  senderGuardMs: 0,
+  maxBlindRounds: 3,
+  idleMs: 30,
+  backoffMinMs: 10,
+  backoffMaxMs: 50,
+  stallMs: 2500,
+  maxNackRounds: 3,
+  maxUnansweredNacks: 5,
+  maxEndProbes: 3,
+  returnRetries: 3,
+  returnRetryMs: 1500,
+  rpcTimeoutMs: 20_000,
+  replySlotMs: 40,
+  beaconMs: 3000,
 };

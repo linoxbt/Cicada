@@ -11,11 +11,14 @@ import {
   callKey,
   isReplyTo,
   msgIdOwner,
+  randomAddress,
+  randomNonce,
   randomSession,
 } from "./session";
 
 const ours = { libHash: hash4FromHex("a1b2c3d4"), dictId: 1, dictHash: hash4FromHex("e05b4706") };
-const hello: Hello = { ...ours, protocolId: 1, frameMax: 120 };
+const hello: Hello = { ...ours, protocolId: 1, frameMax: 120, phones: 1 };
+const NONCE = hash4FromHex("00c0ffee");
 const helloFrame = (session: number, h: Hello = hello): Frame =>
   frame({ dir: 0, type: FrameType.HELLO, session, msgId: 0, payload: encodeHello(h) });
 const stmt = (session: number, msgId = 1, seq = 0): Frame => frame({ dir: 0, type: FrameType.STMT, session, msgId, seq });
@@ -75,7 +78,7 @@ describe("ReceiverSession", () => {
     const r = new ReceiverSession(ours);
     expect(r.handle(stmt(42))).toEqual({ kind: "drop", reason: "no-session" });
     const d = r.handle(helloFrame(42));
-    expect(d).toEqual({ kind: "hello", ack: { ...hello, ok: true }, reset: false, mismatch: null });
+    expect(d).toEqual({ kind: "hello", ack: { ...hello, ok: true, nonce: new Uint8Array(4) }, reset: false, mismatch: null });
     expect(r.session).toBe(42);
     expect(r.handle(stmt(42))).toEqual({ kind: "accept" });
   });
@@ -112,24 +115,75 @@ describe("ReceiverSession", () => {
     expect(r.handle(frame({ dir: 1, type: FrameType.ACK, session: 42, msgId: 1 }))).toEqual({ kind: "drop", reason: "echo" });
     expect(r.handle(frame({ dir: 0, type: FrameType.HELLO, session: 42, msgId: 0, payload: new Uint8Array(3) }))).toEqual({ kind: "drop", reason: "bad-hello" });
   });
+
+  it("takes frames for every phone and for its own address, and drops another phone's (A18)", () => {
+    const r = new ReceiverSession(ours, 42, { address: 7, nonce: NONCE });
+    expect(r.handle({ ...stmt(42), peer: 0 })).toEqual({ kind: "accept" });
+    expect(r.handle({ ...stmt(42), peer: 7 })).toEqual({ kind: "accept" });
+    expect(r.handle({ ...stmt(42), peer: 8 })).toEqual({ kind: "drop", reason: "other-peer" });
+    expect(r.handle({ ...helloFrame(50), peer: 8 })).toEqual({ kind: "drop", reason: "other-peer" });
+    expect(r.session).toBe(42);
+  });
+
+  it("answers HELLO with its nonce", () => {
+    const r = new ReceiverSession(ours, null, { address: 7, nonce: NONCE });
+    expect(r.handle(helloFrame(9))).toMatchObject({ kind: "hello", ack: { ok: true, nonce: NONCE } });
+  });
+});
+
+describe("phone addresses", () => {
+  it("are 1-254, never the one being left", () => {
+    let i = 0;
+    const steps = [0, 0.999999, 0.5];
+    const rand = () => steps[i++ % steps.length]!;
+    expect(randomAddress(undefined, () => 0)).toBe(1);
+    expect(randomAddress(undefined, () => 0.999999)).toBe(254);
+    expect(randomAddress(1, rand)).toBe(254);
+    expect(randomNonce(() => 0.5)).toEqual(new Uint8Array([128, 128, 128, 128]));
+  });
 });
 
 describe("SenderSession", () => {
-  const ack = (session: number, ok: boolean) =>
-    frame({ dir: 1, type: FrameType.HELLO_ACK, session, msgId: 0, payload: encodeHelloAck({ ...hello, ok }) });
+  const ack = (session: number, ok: boolean, peer = 1, nonce = NONCE) =>
+    frame({ dir: 1, type: FrameType.HELLO_ACK, session, msgId: 0, peer, payload: encodeHelloAck({ ...hello, ok, nonce }) });
 
   it("needs HELLO until a matching HELLO_ACK ok = 1, then stops", () => {
     const s = new SenderSession();
     expect(s.needsHello).toBe(true);
     expect(s.handle(ack(s.session === 1 ? 2 : 1, true))).toEqual({ kind: "drop", reason: "other-session" });
     expect(s.needsHello).toBe(true);
-    expect(s.handle(ack(s.session, true))).toEqual({ kind: "synced" });
+    expect(s.handle(ack(s.session, true))).toEqual({ kind: "synced", peer: 1, joined: true });
     expect(s.needsHello).toBe(false);
+    expect(s.handle(ack(s.session, true))).toEqual({ kind: "synced", peer: 1, joined: false });
+  });
+
+  it("keeps a roster of phones and asks a second phone on a taken address to move (A18)", () => {
+    const s = new SenderSession();
+    s.handle(ack(s.session, true, 5));
+    s.handle(ack(s.session, true, 9, hash4FromHex("99999999")));
+    expect(s.present().sort()).toEqual([5, 9]);
+    const clash = s.handle(ack(s.session, true, 5, hash4FromHex("12345678")));
+    expect(clash).toEqual({ kind: "address-taken", peer: 5, nonce: hash4FromHex("12345678") });
+    expect(s.roster.get(5)!.nonce).toEqual(NONCE);
+    // A phone first heard through its ACK joins without a nonce; its HELLO_ACK fills it in.
+    expect(s.handle(frame({ dir: 1, type: FrameType.ACK, session: s.session, msgId: 1, peer: 30 }))).toEqual({ kind: "accept", peer: 30, joined: true });
+    expect(s.handle(ack(s.session, true, 30))).toEqual({ kind: "synced", peer: 30, joined: false });
+  });
+
+  it("stops waiting for a phone after two unanswered messages, until it is heard again", () => {
+    const s = new SenderSession();
+    s.handle(ack(s.session, true, 5));
+    s.missed(5);
+    expect(s.present()).toEqual([5]);
+    s.missed(5);
+    expect(s.present()).toEqual([]);
+    s.handle(frame({ dir: 1, type: FrameType.ACK, session: s.session, msgId: 1, peer: 5 }));
+    expect(s.present()).toEqual([5]);
   });
 
   it("blocks on HELLO_ACK ok = 0", () => {
     const s = new SenderSession();
-    expect(s.handle(ack(s.session, false))).toEqual({ kind: "version-mismatch" });
+    expect(s.handle(ack(s.session, false))).toEqual({ kind: "version-mismatch", peer: 1 });
     expect(s.blocked).toBe(true);
     expect(s.needsHello).toBe(false);
   });
@@ -141,12 +195,13 @@ describe("SenderSession", () => {
     s.reset();
     expect(s.session).not.toBe(before);
     expect(s.needsHello).toBe(true);
+    expect(s.roster.size).toBe(0);
     expect(s.handle(frame({ dir: 1, type: FrameType.ACK, session: before, msgId: 1 }))).toEqual({ kind: "drop", reason: "other-session" });
   });
 
   it("counts any receiver frame in its session as proof of sync (a lost HELLO_ACK)", () => {
     const s = new SenderSession();
-    expect(s.handle(frame({ dir: 1, type: FrameType.ACK, session: s.session, msgId: 1 }))).toEqual({ kind: "accept" });
+    expect(s.handle(frame({ dir: 1, type: FrameType.ACK, session: s.session, msgId: 1 }))).toEqual({ kind: "accept", peer: 1, joined: true });
     expect(s.needsHello).toBe(false);
   });
 
@@ -157,18 +212,21 @@ describe("SenderSession", () => {
 });
 
 describe("duplicate RPC_CALL", () => {
-  it("executes once per (session, msgId, callId), even while the first run is pending", async () => {
+  it("executes once per (session, peer, msgId, callId), even while the first run is pending", async () => {
     const cache = new CallCache<{ id: string }>();
     let runs = 0;
     const work = () => new Promise<{ id: string }>((resolve) => setTimeout(() => resolve({ id: `H-00${42 + runs++}` }), 5));
-    const key = callKey(42, 3, 0);
+    const key = callKey(42, 1, 3, 0);
+    expect(key).toBe("42:1:3:0");
     const [a, b] = await Promise.all([cache.run(key, work), cache.run(key, work)]);
     const c = await cache.run(key, work);
     expect(runs).toBe(1);
     expect(a).toBe(b);
     expect(c).toBe(a);
-    await cache.run(callKey(42, 4, 1), work);
+    await cache.run(callKey(42, 1, 4, 1), work);
     expect(runs).toBe(2);
+    await cache.run(callKey(42, 2, 3, 0), work); // another phone's first call
+    expect(runs).toBe(3);
   });
 
   it("forgets the oldest keys past its capacity", async () => {

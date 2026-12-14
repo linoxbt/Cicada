@@ -34,11 +34,11 @@ function framesOfEveryType(): [string, Uint8Array][] {
   const all = Uint8Array.from({ length: maxPayload(frameMax) }, (_, i) => (i * 37 + 11) & 0xff);
   const f = (name: string, fields: Parameters<typeof frame>[0]) => [name, encodeFrame(frame(fields), frameMax)] as [string, Uint8Array];
   return [
-    f("HELLO", { dir: SENDER_DIR, type: FrameType.HELLO, session, msgId: 0, payload: encodeHello({ ...ids, protocolId: protocolId(protocol), frameMax }) }),
-    f("HELLO_ACK", { dir: RECEIVER_DIR, type: FrameType.HELLO_ACK, session, msgId: 0, payload: encodeHelloAck({ ok: true, ...ids, protocolId: protocolId(protocol), frameMax }) }),
+    f("HELLO", { dir: SENDER_DIR, type: FrameType.HELLO, session, msgId: 0, payload: encodeHello({ ...ids, protocolId: protocolId(protocol), frameMax, phones: 1 }) }),
+    f("HELLO_ACK", { dir: RECEIVER_DIR, type: FrameType.HELLO_ACK, session, msgId: 0, payload: encodeHelloAck({ ok: true, ...ids, protocolId: protocolId(protocol), frameMax, phones: 1, nonce: new Uint8Array([1, 2, 3, 4]) }) }),
     f("STMT (codec A)", { dir: SENDER_DIR, type: FrameType.STMT, session, msgId: 1, seq: 1, codec: stmt.codec, payload: stmt.bytes }),
     f("STMT (all byte values, full frame)", { dir: SENDER_DIR, type: FrameType.STMT, session, msgId: 1, seq: 2, codec: Codec.RAW, payload: all }),
-    f("END", { dir: SENDER_DIR, type: FrameType.END, session, msgId: 1, payload: encodeEnd({ count: 14, mode: 0, programHash: hash4FromHex("01020304") }) }),
+    f("END", { dir: SENDER_DIR, type: FrameType.END, session, msgId: 1, payload: encodeEnd({ count: 14, mode: 0, programHash: hash4FromHex("01020304"), phones: 1 }) }),
     f("ACK", { dir: RECEIVER_DIR, type: FrameType.ACK, session, msgId: 1 }),
     f("NACK", { dir: RECEIVER_DIR, type: FrameType.NACK, session, msgId: 1, payload: encodeNack([2, 9, 13], 14) }),
     f("ACTION", { dir: RECEIVER_DIR, type: FrameType.ACTION, session, msgId: 3, codec: Codec.A, payload: encodeJsonA({ t: "c", m: "Registered household", c: { need: "water" } }) }),

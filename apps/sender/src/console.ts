@@ -7,6 +7,12 @@
 // link in this page (the mirror is that phone's display, and its taps and tool calls travel
 // back over the simulated air); "broadcast" talks to the receiver app in another tab. With
 // audio and broadcast, the mirror shows what was sent.
+//
+// Many phones (A18): the laptop's prompts go to every phone, in the console's own server
+// conversation (the room). A tap or tool call from one phone runs in that phone's own
+// conversation, forked from the room, and its answer goes to that phone alone. The console
+// keeps what each phone has confirmed; a phone that joins after the first screen gets the
+// whole room program addressed to it.
 
 import { measureMessage } from "@cicada/bench";
 import { READ_ONLY_TOOLS, TOOL_NAMES, trimToolResult } from "@cicada/library/tools";
@@ -17,11 +23,12 @@ import {
   SenderLink,
   type ToolFunction,
   actionPayload,
+  applyMessage,
   formStateOf,
   phoneToolProvider,
   travels,
 } from "@cicada/link";
-import { type Frame, FrameType, frameTypeName, hash4FromHex } from "@cicada/protocol";
+import { ALL_PHONES, type Frame, FrameType, frameTypeName, hash4FromHex, minify, splitStatements } from "@cicada/protocol";
 import { BroadcastChannelTransport, Impairer, type Impairment, type Transport, createLoopbackPair, realClock } from "@cicada/transport";
 import type { AudioTransport } from "@cicada/transport-audio";
 import type { AudioConfig } from "@cicada/transport-audio/config";
@@ -58,6 +65,19 @@ export interface FrameEntry {
   msgId: number;
   seq: number;
   bytes: number;
+  /** A18: the phone it went to (0: every phone) or came from. */
+  peer: number;
+}
+
+/** A18: a phone in the room, as the roster panel shows it. */
+export interface PhoneEntry {
+  address: number;
+  /** "away": two messages in a row went unanswered; it rejoins when heard again. */
+  state: "ok" | "away";
+  /** Messages it confirmed. */
+  acked: number;
+  /** Whether what it confirmed matches the room's program (its own taps aside). */
+  current: boolean;
 }
 
 export interface Health {
@@ -96,6 +116,8 @@ export interface Snapshot {
   busy: boolean;
   synced: boolean;
   blocked: boolean;
+  /** A18: the phones heard in this session. */
+  phones: PhoneEntry[];
   turns: TurnEntry[];
   chips: Chip[];
   frames: FrameEntry[];
@@ -203,8 +225,12 @@ export class SenderConsole {
   private gate: OutboundGate | null = null;
   private transports: Transport[] = [];
   private audioIo: WebAudioIO | null = null;
-  /** Queued statement texts by msgId and name, for the broadcast-mode mirror. */
-  private sentTexts = new Map<number, { patch: boolean; byName: Map<string, string> }>();
+  /** Queued statement texts by msgId (by name, then by seq once sent), and who the message is for. */
+  private sentTexts = new Map<number, SentRecord>();
+  /** A18: what each phone has confirmed, by address: its base program. */
+  private phoneBases = new Map<number, { base: string; acked: number; resynced: boolean }>();
+  /** Turns run one at a time; taps from several phones wait their turn. */
+  private turnChain: Promise<void> = Promise.resolve();
   private chipBySeq = new Map<string, string>();
   private sessionId = `console-${Math.random().toString(36).slice(2, 10)}`;
 
@@ -219,6 +245,7 @@ export class SenderConsole {
       busy: false,
       synced: false,
       blocked: false,
+      phones: [],
       turns: [],
       chips: [],
       frames: [],
@@ -333,7 +360,12 @@ export class SenderConsole {
       const io = this.audioIo;
       this.set({ audio: this.snap.audio && { ...this.snap.audio, mic: "on", sampleRate: io.sampleRate, device: io.device?.label ?? null, processing: io.device?.processing ?? [] } });
     }
-    this.set({ synced: false, blocked: false, chips: [], frames: [], message: null, mirror: "", phoneBytes: 0 });
+    this.set({ synced: false, blocked: false, phones: [], chips: [], frames: [], message: null, mirror: "", phoneBytes: 0 });
+  }
+
+  /** A18: a HELLO roll call, so every phone in earshot answers and joins the roster. */
+  findPhones(): void {
+    this.sender?.rollCall();
   }
 
   private identity(h: Health) {
@@ -365,13 +397,14 @@ export class SenderConsole {
     this.sentProgram = new ReceiverProgram();
     this.sentTexts.clear();
     this.chipBySeq.clear();
+    this.phoneBases.clear();
   }
 
   // ---------------------------------------------------------------------------------------
   // Link events
 
   private logFrame(side: "laptop" | "phone", direction: "out" | "in", f: Frame, bytes: number, at: number): void {
-    const entry: FrameEntry = { id: ++this.ids, at, direction, side, type: frameTypeName(f.type), msgId: f.msgId, seq: f.seq, bytes };
+    const entry: FrameEntry = { id: ++this.ids, at, direction, side, type: frameTypeName(f.type), msgId: f.msgId, seq: f.seq, bytes, peer: f.peer };
     this.set({ frames: [entry, ...this.snap.frames].slice(0, FRAME_LOG) });
   }
 
@@ -386,6 +419,12 @@ export class SenderConsole {
       }
     });
     link.events.on("synced", () => this.set({ synced: true }));
+    link.events.on("phone", (e) => {
+      if (!this.phoneBases.has(e.address)) this.phoneBases.set(e.address, { base: "", acked: 0, resynced: false });
+      this.refreshPhones();
+      this.resync(e.address);
+    });
+    link.events.on("unanswered", () => this.refreshPhones());
     link.events.on("blocked", () => this.set({ blocked: true, error: "Receiver has a different Cicada version" }));
     link.events.on("statementSending", (e) => {
       if (this.gate && this.snap.loseArmed === e.name) {
@@ -402,8 +441,12 @@ export class SenderConsole {
       const rec = this.sentTexts.get(e.msgId);
       const text = rec?.byName.get(e.name);
       if (rec && text !== undefined) {
-        this.sentProgram.statement(e.msgId, e.seq, text, rec.patch);
-        if (this.snap.transport !== "loopback") this.set({ mirror: this.sentProgram.display, mirrorStreaming: true });
+        rec.bySeq.set(e.seq, text);
+        // The mirror is the room: messages to one phone (its own answers, a resync) stay off it.
+        if (rec.to === ALL_PHONES) {
+          this.sentProgram.statement(e.msgId, e.seq, text, rec.patch);
+          if (this.snap.transport !== "loopback") this.set({ mirror: this.sentProgram.display, mirrorStreaming: true });
+        }
       }
     });
     link.events.on("statementDropped", (e) => this.chip(`${e.msgId}:${e.name}`, { state: "dropped", note: e.reason }));
@@ -411,9 +454,18 @@ export class SenderConsole {
       for (const c of this.snap.chips) if (c.key.startsWith(`${e.msgId}:`) && c.state !== "dropped") this.chip(c.key, { state: "acked" });
       const m = this.snap.message;
       if (m && m.msgId === e.msgId && m.doneAt === null) this.set({ message: { ...m, doneAt: performance.now() } });
-      // What the laptop sent and the phone confirmed: the base of the next turn in every mode.
-      this.sentProgram.complete(e.msgId);
-      if (this.snap.transport !== "loopback") this.set({ mirror: this.sentProgram.display, mirrorStreaming: false });
+      const rec = this.sentTexts.get(e.msgId);
+      if (rec?.to === ALL_PHONES) {
+        // What the laptop sent and a phone confirmed: the base of the next room turn.
+        this.sentProgram.complete(e.msgId);
+        if (this.snap.transport !== "loopback") this.set({ mirror: this.sentProgram.display, mirrorStreaming: false });
+      }
+      if (rec) {
+        const texts = [...rec.bySeq.entries()].sort(([a], [b]) => a - b).map(([, t]) => t);
+        const p = this.phoneBases.get(e.peer) ?? { base: "", acked: 0, resynced: false };
+        this.phoneBases.set(e.peer, { ...p, base: applyMessage(p.base, texts, rec.patch), acked: p.acked + 1 });
+      }
+      this.refreshPhones();
     });
     link.events.on("nacked", (e) => {
       for (const seq of e.missing) {
@@ -421,8 +473,8 @@ export class SenderConsole {
         if (key) this.chip(key, { state: "resent" });
       }
     });
-    link.events.on("action", (e) => void this.onPhoneAction(e.payload));
-    link.events.on("rpcCall", (e) => void this.onPhoneCall(e.msgId, e.callId, e.key, e.name, e.args));
+    link.events.on("action", (e) => void this.onPhoneAction(e.peer, e.payload));
+    link.events.on("rpcCall", (e) => void this.onPhoneCall(e.peer, e.msgId, e.callId, e.key, e.name, e.args));
     link.events.on("error", (e) => {
       if (e.source === "remote") this.set({ error: `Phone reported error ${e.code}: ${e.text}` });
     });
@@ -459,6 +511,40 @@ export class SenderConsole {
     void this.phone?.sendAction(actionPayload(event, defaults)).catch((err: unknown) => this.set({ error: `Action not delivered: ${String(err)}` }));
   }
 
+  /** A18: the roster panel, from the link's roster and what each phone confirmed. */
+  private refreshPhones(): void {
+    const sender = this.sender;
+    if (!sender) return;
+    const present = new Set(sender.phones);
+    const room = this.sentProgram.base;
+    const phones: PhoneEntry[] = sender.roster
+      .sort((a, b) => a - b)
+      .map((address) => {
+        const p = this.phoneBases.get(address);
+        // Current: the room's every statement is on it (a phone's own answers may add more).
+        const current = !!p && room !== "" && applyMessage(p.base, splitStatements(room).map((st) => minify(st.text)), true) === p.base;
+        return { address, state: present.has(address) ? "ok" : "away", acked: p?.acked ?? 0, current };
+      });
+    this.set({ phones });
+  }
+
+  /**
+   * A18: a phone that joined after the first screen has nothing to apply patches to. It gets
+   * the room's whole program, addressed to it alone, once.
+   */
+  private resync(address: number): void {
+    const sender = this.sender;
+    const p = this.phoneBases.get(address);
+    const room = this.sentProgram.base;
+    if (!sender || !p || p.base !== "" || p.resynced || room.trim() === "") return;
+    p.resynced = true;
+    const statements = splitStatements(room).map((st) => ({ name: st.name, text: minify(st.text) }));
+    const rec: SentRecord = { patch: false, to: address, byName: new Map(statements.map((st) => [st.name, st.text])), bySeq: new Map() };
+    const { msgId } = sender.send(statements, { patch: false, to: address });
+    this.sentTexts.set(msgId, rec);
+    this.turn("out", `> screen for phone ${address} (joined late)`, `${statements.length} stmts`);
+  }
+
   private chip(key: string, patch: Partial<Chip>): void {
     const chips = this.snap.chips;
     const i = chips.findIndex((c) => c.key === key);
@@ -476,19 +562,38 @@ export class SenderConsole {
   // Turns
 
   async sendPrompt(text: string): Promise<void> {
-    await this.runTurn({ user: { text } }, `> ${text}`);
+    if (this.snap.busy) return;
+    await this.queueTurn({ user: { text } }, `> ${text}`, ALL_PHONES);
   }
 
-  private async onPhoneAction(payload: unknown): Promise<void> {
+  /** Runs turns one after another: a tap from a second phone waits for the first one's answer. */
+  private queueTurn(body: { user: { text: string } } | { action: unknown }, label: string | null, to: number): Promise<void> {
+    const run = this.turnChain.then(() => this.runTurn(body, label, to));
+    this.turnChain = run.catch(() => {});
+    return run;
+  }
+
+  /** The program a phone holds: what it confirmed, or the room's if it has not confirmed anything yet. */
+  private baseFor(to: number): string {
+    if (to === ALL_PHONES) return this.sentProgram.base;
+    return this.phoneBases.get(to)?.base || this.sentProgram.base;
+  }
+
+  private async onPhoneAction(peer: number, payload: unknown): Promise<void> {
     const p = (payload ?? {}) as { m?: string; c?: unknown; f?: unknown };
-    this.turn("in", `< ACTION ${p.m ?? ""}`, "");
+    this.turn("in", `< ACTION ${p.m ?? ""}${this.multi() ? ` (phone ${peer})` : ""}`, "");
     // The phone left out every field still at its declared default; put them back for the model.
-    const formState = formStateOf(p, stateDefaults(this.sentProgram.base));
-    await this.runTurn({ action: { message: p.m ?? "", context: p.c ?? null, formState } }, null);
+    const formState = formStateOf(p, stateDefaults(this.baseFor(peer)));
+    await this.queueTurn({ action: { message: p.m ?? "", context: p.c ?? null, formState } }, null, peer);
   }
 
-  private async onPhoneCall(msgId: number, callId: number, key: string, name: string, args: unknown): Promise<void> {
-    this.turn("in", `< RPC ${name}`, "");
+  /** More than one phone has been heard: logs name the phone. */
+  private multi(): boolean {
+    return (this.sender?.roster.length ?? 0) > 1;
+  }
+
+  private async onPhoneCall(peer: number, msgId: number, callId: number, key: string, name: string, args: unknown): Promise<void> {
+    this.turn("in", `< RPC ${name}${this.multi() ? ` (phone ${peer})` : ""}`, "");
     try {
       const res = await fetch(`${this.api}/api/tool`, {
         method: "POST",
@@ -499,26 +604,31 @@ export class SenderConsole {
       // Trimmed before it goes on the air: five rows, one decimal, declared fields (SPEC §13).
       const body = r.ok ? ({ ok: true, d: trimToolResult(name, r.data) } as const) : ({ ok: false, e: r.error.message } as const);
       this.turn("out", `> RPC ${name} ${r.ok ? brief(body.d) : `failed: ${r.error.message}`}`, "");
-      this.sender?.sendRpcResult(msgId, callId, body);
+      this.sender?.sendRpcResult(peer, msgId, callId, body);
     } catch (err) {
-      this.sender?.sendRpcResult(msgId, callId, { ok: false, e: `server unreachable: ${String(err)}` });
+      this.sender?.sendRpcResult(peer, msgId, callId, { ok: false, e: `server unreachable: ${String(err)}` });
     }
   }
 
-  private async runTurn(body: { user: { text: string } } | { action: unknown }, label: string | null): Promise<void> {
+  /** A18: one phone's own conversation on the server, forked from the room's. */
+  private conversation(to: number): { sessionId: string; forkFrom?: string } {
+    return to === ALL_PHONES ? { sessionId: this.sessionId } : { sessionId: `${this.sessionId}:${to}`, forkFrom: this.sessionId };
+  }
+
+  private async runTurn(body: { user: { text: string } } | { action: unknown }, label: string | null, to: number): Promise<void> {
     const sender = this.sender;
-    if (!sender || this.snap.busy) return;
+    if (!sender) return;
     if (label) this.turn("out", label, "");
     this.set({ busy: true, error: null });
-    const base = this.sentProgram.base;
+    const base = this.baseFor(to);
     let pipeline: TurnPipeline | null = null;
-    const rec = { patch: false, byName: new Map<string, string>() };
+    const rec: SentRecord = { patch: false, to, byName: new Map<string, string>(), bySeq: new Map() };
     const sentTexts: string[] = [];
     try {
       const res = await fetch(`${this.api}/api/turn`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ sessionId: this.sessionId, ...body }),
+        body: JSON.stringify({ ...this.conversation(to), ...body }),
       });
       if (!res.ok) throw new Error(`server answered ${res.status}: ${await res.text()}`);
       for await (const ev of readSse(res)) {
@@ -528,13 +638,13 @@ export class SenderConsole {
             rec.patch = patch;
             pipeline = new TurnPipeline(base, patch, {
               open: () => {
-                const m = sender.open({ patch });
+                const m = sender.open({ patch, to });
                 const stats: MessageStats = { msgId: m.msgId, mode: patch ? "patch" : "full", statements: 0, rawBytes: 0, codecBytes: 0, jsonRaw: 0, jsonDeflated: 0, airBytes: 0, startedAt: null, doneAt: null };
                 this.sentTexts.set(m.msgId, rec);
                 this.set({ message: stats, chips: [] });
                 return m;
               },
-              fix: (statement, errors) => this.fix(statement, errors),
+              fix: (statement, errors) => this.fix(statement, errors, to),
               events: {
                 queued: (s, fixed) => {
                   rec.byName.set(s.name, s.text);
@@ -583,11 +693,11 @@ export class SenderConsole {
     else this.set({ chips: [...this.snap.chips, { key, name, state, seq: null, ...(note ? { note } : {}) }] });
   }
 
-  private async fix(statement: string, errors: StatementError[]): Promise<string> {
+  private async fix(statement: string, errors: StatementError[], to: number): Promise<string> {
     const res = await fetch(`${this.api}/api/fix`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ sessionId: this.sessionId, statement, errors }),
+      body: JSON.stringify({ sessionId: this.conversation(to).sessionId, statement, errors }),
     });
     if (!res.ok) return "";
     return ((await res.json()) as { statements?: string }).statements ?? "";
@@ -597,12 +707,21 @@ export class SenderConsole {
     this.sender?.reset();
     this.phoneProgram.reset();
     this.sentProgram.reset();
+    this.phoneBases.clear();
     await fetch(`${this.api}/api/reset`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       // Reset starts the demo over: the server's records too, so the first household is H-0042.
       body: JSON.stringify({ sessionId: this.sessionId, demoData: true }),
     }).catch(() => {});
-    this.set({ turns: [], chips: [], frames: [], message: null, mirror: "", phoneBytes: 0, error: null, synced: false });
+    this.set({ turns: [], chips: [], frames: [], message: null, mirror: "", phoneBytes: 0, error: null, synced: false, phones: [] });
   }
+}
+
+interface SentRecord {
+  patch: boolean;
+  /** 0: every phone; otherwise the one phone it is for. */
+  to: number;
+  byName: Map<string, string>;
+  bySeq: Map<number, string>;
 }

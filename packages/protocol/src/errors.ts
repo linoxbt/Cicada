@@ -7,6 +7,8 @@ export const ErrorCode = {
   PROGRAM_HASH_MISMATCH: 0x03,
   STATEMENT_TOO_LARGE: 0x04,
   UNKNOWN_TOOL: 0x05,
+  /** Two phones picked the same address (A18). The text is the hex nonce of the one that must move. */
+  ADDRESS_TAKEN: 0x06,
 } as const;
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
 

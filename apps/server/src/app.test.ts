@@ -100,6 +100,31 @@ describe("/api/turn", () => {
   });
 });
 
+describe("a phone's own conversation (A18)", () => {
+  it("forks from the room, keeps the phone's turn to itself, and takes every later room turn", async () => {
+    let n = 0;
+    const m = fakeModel((req) =>
+      req.mode === "full" ? 'root = Stack([hdr])\nhdr = CardHeader("Ward 4")' : n++ === 0 ? 'root = Stack([hdr, msg])\nmsg = TextContent("Registered H-0042")' : 'hdr = CardHeader("Ward 5")',
+    );
+    const { app, sessions } = createApp({ streamer: m.streamer, model: "x", replay: false, link: LINK, log: () => {} });
+    await sse(await post(app, "/api/turn", { sessionId: "room", user: { text: "Register a household" } }));
+    // Phone 7 taps Register: its turn runs on a copy of the room, in patch mode.
+    const tap = await sse(await post(app, "/api/turn", { sessionId: "room:7", forkFrom: "room", action: { message: "Register" } }));
+    expect(tap.at(-1)).toMatchObject({ event: "done", data: { mode: "patch" } });
+    expect(sessions.get("room:7").program).toContain("Registered H-0042");
+    expect(sessions.get("room").program).not.toContain("Registered");
+    expect(m.requests[1]!.messages).toHaveLength(3); // the room's first turn came along
+    // The laptop's next prompt reaches every phone: the fork takes it too, and keeps its own statement.
+    await sse(await post(app, "/api/turn", { sessionId: "room", user: { text: "Ward 5" } }));
+    expect(sessions.get("room:7").program).toContain('CardHeader("Ward 5")');
+    expect(sessions.get("room:7").program).toContain("Registered H-0042");
+    expect(sessions.get("room:7").history.at(-2)!.content).toBe("Ward 5");
+    // Reset of the room forgets its forks.
+    await post(app, "/api/reset", { sessionId: "room" });
+    expect(sessions.get("room:7").program).toBe("");
+  });
+});
+
 describe("replay mode", () => {
   it("plays the demo: first screen, clinics after Register, children on request", async () => {
     const replay = new Replay({ chunkMs: 0 });

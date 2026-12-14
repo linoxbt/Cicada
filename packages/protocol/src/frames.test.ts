@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { crc8 } from "./crc8";
 import { ErrorCode, ProtocolError } from "./errors";
 import {
+  ALL_PHONES,
   type Codec,
   type Dir,
   FRAME_LIMIT,
@@ -57,11 +58,13 @@ const arbFrame = (frameMax: number) =>
       last: fc.boolean(),
       codec: fc.constantFrom<Codec>(0, 1, 2),
       patch: fc.boolean(),
+      peerPick: fc.integer({ min: 0, max: 253 }),
       payload: fc.uint8Array({ maxLength: frameMax - FRAME_OVERHEAD }),
     })
-    .map(({ dirPick, ...f }): Frame => {
+    .map(({ dirPick, peerPick, ...f }): Frame => {
       const dirs = TYPE_DIRS[f.type];
-      return { ver: 1, dir: dirs[dirPick % dirs.length]!, ...f };
+      const dir = dirs[dirPick % dirs.length]!;
+      return { ver: 2, dir, peer: dir === 0 ? peerPick : peerPick + 1, ...f };
     });
 
 describe("frames", () => {
@@ -71,7 +74,7 @@ describe("frames", () => {
         for (const codec of [0, 1, 2] as const) {
           for (const patch of [false, true]) {
             for (const last of [false, true]) {
-              const f: Frame = { ver: 1, dir, type, session: 0xa7, msgId: 254, seq: 9, frag: 15, last, codec, patch, payload: ascii("x=1") };
+              const f: Frame = { ver: 2, dir, type, session: 0xa7, msgId: 254, seq: 9, frag: 15, last, codec, patch, peer: dir === 0 ? 0 : 254, payload: ascii("x=1") };
               const bytes = encodeFrame(f);
               expect(bytes.length).toBe(FRAME_OVERHEAD + 3);
               expect(decodeFrame(bytes)).toEqual(f);
@@ -93,12 +96,34 @@ describe("frames", () => {
     }
   });
 
-  it("lays out the header bits as SPEC §9 specifies", () => {
+  it("lays out the header bits as SPEC §9 and A18 specify", () => {
     const bytes = encodeFrame(
-      frame({ dir: 1, type: FrameType.RPC_CALL, session: 0x12, msgId: 0x34, seq: 0x56, frag: 3, last: true, codec: 1, patch: true, payload: new Uint8Array([0xaa]) }),
+      frame({ dir: 1, type: FrameType.RPC_CALL, session: 0x12, msgId: 0x34, seq: 0x56, frag: 3, last: true, codec: 1, patch: true, peer: 0x2a, payload: new Uint8Array([0xaa]) }),
     );
-    expect([...bytes.subarray(0, 6)]).toEqual([0b01_1_10001, 0x12, 0x34, 0x56, 0b1_01_1_0011, 0xaa]);
-    expect(bytes[6]).toBe(crc8(bytes, 0, 6));
+    expect([...bytes.subarray(0, 7)]).toEqual([0b10_1_10001, 0x12, 0x34, 0x56, 0b1_01_1_0011, 0x2a, 0xaa]);
+    expect(bytes[7]).toBe(crc8(bytes, 0, 7));
+  });
+
+  it("defaults peer to every phone going down and to address 1 coming up", () => {
+    expect(frame({ dir: 0, type: FrameType.END, session: 1, msgId: 1 }).peer).toBe(ALL_PHONES);
+    expect(frame({ dir: 1, type: FrameType.ACK, session: 1, msgId: 1 }).peer).toBe(1);
+  });
+
+  it("refuses a phone frame from address 0 or 255, and a laptop frame to 255", () => {
+    const up = frame({ dir: 1, type: FrameType.ACK, session: 1, msgId: 1 });
+    expect(() => encodeFrame({ ...up, peer: 0 })).toThrow(/address must be 1-254/);
+    expect(() => encodeFrame({ ...up, peer: 255 })).toThrow(/address must be 1-254/);
+    expect(() => encodeFrame(frame({ dir: 0, type: FrameType.END, session: 1, msgId: 1, peer: 255 }))).toThrow(/peer must be 0-254/);
+    const resign = (b: Uint8Array) => {
+      b[b.length - 1] = crc8(b, 0, b.length - 1);
+      return b;
+    };
+    const zero = encodeFrame(up);
+    zero[5] = 0;
+    expect(parseFrame(resign(zero))).toEqual({ ok: false, reason: "peer" });
+    const down = encodeFrame(frame({ dir: 0, type: FrameType.END, session: 1, msgId: 1 }));
+    down[5] = 255;
+    expect(parseFrame(resign(down))).toEqual({ ok: false, reason: "peer" });
   });
 
   it("accepts a frame of exactly frameMax and refuses one byte more", () => {
@@ -120,7 +145,7 @@ describe("frames", () => {
     badCrc[badCrc.length - 1]! ^= 0x01;
     expect(parseFrame(badCrc)).toEqual({ ok: false, reason: "crc" });
 
-    for (const ver of [0b00, 0b10, 0b11]) {
+    for (const ver of [0b00, 0b01, 0b11]) {
       const b = good.slice();
       b[0] = (ver << 6) | (b[0]! & 0x3f);
       expect(parseFrame(resign(b))).toEqual({ ok: false, reason: "version" });
@@ -165,7 +190,7 @@ describe("frames", () => {
       [{ codec: 3 as Codec }, /codec/],
       [{ dir: 1 as Dir }, /cannot travel with dir 1/],
       [{ type: 0x07 as FrameType }, /unknown frame type 0x07/],
-      [{ ver: 2 as 1 }, /version/],
+      [{ ver: 1 as 2 }, /version/],
     ];
     for (const [patch, msg] of bad) expect(() => encodeFrame({ ...base, ...patch } as Frame)).toThrow(msg);
     expect(() => encodeFrame(base, 6)).toThrow(/frameMax/);

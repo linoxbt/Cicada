@@ -2,8 +2,8 @@
 // Pure state machines: they decide what a frame means and what to answer, and leave timing
 // and transmission to the sender and receiver apps.
 
-import { type Dir, type Frame, FrameType, RECEIVER_DIR, SENDER_DIR } from "./frames";
-import { type Hello, type HelloAck, decodeHello, decodeHelloAck, helloMismatch } from "./payloads";
+import { ALL_PHONES, type Dir, type Frame, FrameType, MAX_ADDRESS, MIN_ADDRESS, RECEIVER_DIR, SENDER_DIR } from "./frames";
+import { type Hash4, type Hello, type HelloAck, decodeHello, decodeHelloAck, hash4Equal, helloMismatch } from "./payloads";
 import type { ErrorCode } from "./errors";
 
 /** A random session byte, never 0, and never `avoid` (the session being replaced on Reset). */
@@ -12,6 +12,21 @@ export function randomSession(avoid?: number, random: () => number = defaultRand
     const s = 1 + Math.floor(random() * 255);
     if (s !== avoid) return s;
   }
+}
+
+/** A phone address, 1-254, never `avoid` (the address it is moving away from). */
+export function randomAddress(avoid?: number, random: () => number = defaultRandom): number {
+  for (;;) {
+    const a = MIN_ADDRESS + Math.floor(random() * (MAX_ADDRESS - MIN_ADDRESS + 1));
+    if (a !== avoid && a <= MAX_ADDRESS) return a;
+  }
+}
+
+/** A phone's 4-byte identity nonce (A18). */
+export function randomNonce(random: () => number = defaultRandom): Hash4 {
+  const out = new Uint8Array(4);
+  for (let i = 0; i < 4; i++) out[i] = Math.floor(random() * 256) & 0xff;
+  return out;
 }
 
 function defaultRandom(): number {
@@ -65,7 +80,7 @@ export function isReplyTo(reply: Pick<Frame, "type" | "dir" | "msgId">, localDir
   return reply.dir !== localDir && types.includes(reply.type) && msgIdOwner(reply) === "local" && reply.msgId === msgId;
 }
 
-export type Drop = { kind: "drop"; reason: "echo" | "no-session" | "other-session" | "bad-hello" };
+export type Drop = { kind: "drop"; reason: "echo" | "no-session" | "other-session" | "other-peer" | "bad-hello" };
 
 // ---------------------------------------------------------------------------------------
 // Receiver (phone)
@@ -78,6 +93,10 @@ export type ReceiverDecision =
 
 export class ReceiverSession {
   private sessionByte: number | null;
+  /** This phone's address (A18): downlink frames for another address are not for it. */
+  address: number;
+  /** This phone's identity nonce, sent in HELLO_ACK. */
+  nonce: Hash4;
 
   /**
    * `ours` is what this build can decode. `persisted` is the session saved with the base
@@ -86,8 +105,11 @@ export class ReceiverSession {
   constructor(
     private readonly ours: Pick<Hello, "libHash" | "dictId" | "dictHash">,
     persisted: number | null = null,
+    identity: { address: number; nonce: Hash4 } = { address: MIN_ADDRESS, nonce: new Uint8Array(4) },
   ) {
     this.sessionByte = persisted;
+    this.address = identity.address;
+    this.nonce = identity.nonce;
   }
 
   get session(): number | null {
@@ -96,14 +118,15 @@ export class ReceiverSession {
 
   handle(f: Frame): ReceiverDecision {
     if (f.dir === RECEIVER_DIR) return { kind: "drop", reason: "echo" };
+    if (f.peer !== ALL_PHONES && f.peer !== this.address) return { kind: "drop", reason: "other-peer" };
     if (f.type === FrameType.HELLO) {
       const hello = decodeHello(f.payload);
       if (!hello || f.session === 0) return { kind: "drop", reason: "bad-hello" };
       const mismatch = helloMismatch(hello, this.ours);
-      if (mismatch !== null) return { kind: "hello", ack: { ...hello, ok: false }, reset: false, mismatch };
+      if (mismatch !== null) return { kind: "hello", ack: { ...hello, ok: false, nonce: this.nonce }, reset: false, mismatch };
       const reset = this.sessionByte !== null && this.sessionByte !== f.session;
       this.sessionByte = f.session;
-      return { kind: "hello", ack: { ...hello, ok: true }, reset, mismatch: null };
+      return { kind: "hello", ack: { ...hello, ok: true, nonce: this.nonce }, reset, mismatch: null };
     }
     if (this.sessionByte === null) return { kind: "drop", reason: "no-session" };
     if (f.session !== this.sessionByte) return { kind: "drop", reason: "other-session" };
@@ -116,16 +139,34 @@ export class ReceiverSession {
 
 export type SenderDecision =
   | Drop
-  | { kind: "accept" }
-  | { kind: "synced" }
+  | { kind: "accept"; peer: number; joined: boolean }
+  /** HELLO_ACK ok = 1 from `peer`. `joined`: a phone the roster did not hold. */
+  | { kind: "synced"; peer: number; joined: boolean }
+  /** HELLO_ACK from a second phone on an address already taken: ask the one with `nonce` to move. */
+  | { kind: "address-taken"; peer: number; nonce: Hash4 }
   /** HELLO_ACK ok = 0: show the blocking "different Cicada version" error, send nothing more. */
-  | { kind: "version-mismatch" };
+  | { kind: "version-mismatch"; peer: number };
+
+/** A phone the laptop has heard in this session (A18). */
+export interface RosterEntry {
+  address: number;
+  /** From its HELLO_ACK; null when the phone was first heard through another frame. */
+  nonce: Hash4 | null;
+  lastHeard: number;
+  /** Messages in a row it never answered; past a limit it counts as gone until heard again. */
+  misses: number;
+}
+
+/** Messages in a row a phone may leave unanswered before the laptop stops waiting for it. */
+export const MAX_MISSES = 2;
 
 export class SenderSession {
   private sessionByte: number;
   private acked = false;
   private blockedFlag = false;
   readonly msgIds = new MsgIdCounter();
+  /** Phones heard in this session, by address (A18). */
+  readonly roster = new Map<number, RosterEntry>();
 
   constructor(private readonly random: () => number = defaultRandom) {
     this.sessionByte = randomSession(undefined, random);
@@ -150,34 +191,65 @@ export class SenderSession {
     this.sessionByte = randomSession(this.sessionByte, this.random);
     this.acked = false;
     this.blockedFlag = false;
+    this.roster.clear();
   }
 
-  handle(f: Frame): SenderDecision {
+  /** Phones that are expected to answer: heard, and not gone quiet for MAX_MISSES messages. */
+  present(): number[] {
+    return [...this.roster.values()].filter((e) => e.misses < MAX_MISSES).map((e) => e.address);
+  }
+
+  handle(f: Frame, now = 0): SenderDecision {
     if (f.dir === SENDER_DIR) return { kind: "drop", reason: "echo" };
     if (f.session !== this.sessionByte) return { kind: "drop", reason: "other-session" };
+    const known = this.roster.get(f.peer);
     if (f.type === FrameType.HELLO_ACK) {
       const ack = decodeHelloAck(f.payload);
       if (!ack) return { kind: "drop", reason: "bad-hello" };
       if (!ack.ok) {
+        // One phone on another build blocks the room: the laptop cannot speak a language it lacks.
         this.blockedFlag = true;
-        return { kind: "version-mismatch" };
+        return { kind: "version-mismatch", peer: f.peer };
       }
+      if (known?.nonce && !hash4Equal(known.nonce, ack.nonce)) return { kind: "address-taken", peer: f.peer, nonce: ack.nonce };
       this.acked = true;
-      return { kind: "synced" };
+      if (known) {
+        known.nonce = ack.nonce;
+        known.lastHeard = now;
+        known.misses = 0;
+      } else {
+        this.roster.set(f.peer, { address: f.peer, nonce: ack.nonce, lastHeard: now, misses: 0 });
+      }
+      return { kind: "synced", peer: f.peer, joined: !known };
     }
-    // Any other frame from the receiver carrying our session proves it adopted the session,
-    // so a lost HELLO_ACK does not keep HELLO going forever.
+    // Any other frame from a phone carrying our session proves it adopted the session, so a
+    // lost HELLO_ACK does not keep HELLO going forever, and the phone joins the roster.
     if (!this.blockedFlag) this.acked = true;
-    return { kind: "accept" };
+    if (known) {
+      known.lastHeard = now;
+      known.misses = 0;
+    } else {
+      this.roster.set(f.peer, { address: f.peer, nonce: null, lastHeard: now, misses: 0 });
+    }
+    return { kind: "accept", peer: f.peer, joined: !known };
+  }
+
+  /** A phone left a whole message unanswered: after MAX_MISSES in a row it stops being waited for. */
+  missed(address: number): void {
+    const e = this.roster.get(address);
+    if (e) e.misses++;
   }
 }
 
 // ---------------------------------------------------------------------------------------
 // RPC deduplication (SPEC §13): duplicate RPC_CALL frames run the tool once.
 
-/** The server's call key: "<session>:<msgId>:<callId>" (A5, SPEC §8). */
-export function callKey(session: number, msgId: number, callId: number): string {
-  return `${session}:${msgId}:${callId}`;
+/**
+ * The server's call key: "<session>:<peer>:<msgId>:<callId>" (A5, A18, SPEC §8). Each phone
+ * counts its own msgIds, so two phones' first calls differ only by address.
+ */
+export function callKey(session: number, peer: number, msgId: number, callId: number): string {
+  return `${session}:${peer}:${msgId}:${callId}`;
 }
 
 /**

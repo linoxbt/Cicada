@@ -352,7 +352,7 @@ describe("return path", () => {
     const calls: Array<{ name: string; key: string }> = [];
     h.sender.events.on("rpcCall", (e) => {
       calls.push({ name: e.name, key: e.key });
-      h.sender.sendRpcResult(e.msgId, e.callId, { ok: true, d: { id: "H-0042" } });
+      h.sender.sendRpcResult(e.peer, e.msgId, e.callId, { ok: true, d: { id: "H-0042" } });
     });
     let droppedResult = false;
     h.toReceiver.drop = (f) => f.type === FrameType.RPC_RESULT && !droppedResult && (droppedResult = true);
@@ -371,7 +371,7 @@ describe("return path", () => {
     const h = createHarness();
     await h.start();
     await h.deliver(FIRST, false);
-    h.sender.events.on("rpcCall", (e) => h.sender.sendRpcResult(e.msgId, e.callId, { ok: true, d: [] }));
+    h.sender.events.on("rpcCall", (e) => h.sender.sendRpcResult(e.peer, e.msgId, e.callId, { ok: true, d: [] }));
     const { msgId } = h.sender.send(CLINICS, { patch: true });
     // Let the patch start, then ask for a tool call while it is still arriving.
     await h.run(1_500);

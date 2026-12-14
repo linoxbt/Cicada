@@ -121,3 +121,17 @@ export function createLoopbackPair(opts: LoopbackOptions = {}): LoopbackPair {
   medium.endpoints.push(a, b);
   return { a, b, impairer };
 }
+
+/**
+ * A18: one laptop and several phones on the same simulated air. Every endpoint hears every
+ * other one (each through its own draw of the impairer), and any two overlapping frames
+ * collide, whoever sent them.
+ */
+export function createLoopbackGroup(count: number, opts: LoopbackOptions = {}): { endpoints: LoopbackEndpoint[]; impairer: Impairer } {
+  const clock = opts.clock ?? realClock;
+  const impairer = new Impairer(clock, { ...(opts.impairment ?? NO_IMPAIRMENT) }, opts.random ?? Math.random);
+  const medium = new Medium(clock, opts.airtime ?? AUDIBLE_FAST_AIRTIME, impairer, opts.collisions ?? true, opts.echo ?? true);
+  const mtu = opts.mtu ?? 140;
+  for (let i = 0; i < count; i++) medium.endpoints.push(new LoopbackEndpoint(medium, mtu));
+  return { endpoints: [...medium.endpoints], impairer };
+}
