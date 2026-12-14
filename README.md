@@ -2,6 +2,8 @@
 
 **AI interfaces that travel over sound to phones with no internet, built on OpenUI Lang.**
 
+**Live:** [cicada-pi.vercel.app](https://cicada-pi.vercel.app) (laptop console) and [/phone/](https://cicada-pi.vercel.app/phone/) (phone app).
+
 A model on an online laptop writes an interface. The laptop plays it through its speaker, one statement per chirp. A phone in airplane mode hears it and builds the screen while it arrives, and works even when some chirps are lost. Taps and tool calls go back to the laptop the same way.
 
 | Laptop console | Phone, in airplane mode |
@@ -10,11 +12,35 @@ A model on an online laptop writes an interface. The laptop plays it through its
 
 *Both screens from the browser test, after the first screen arrived. Over sound it takes about 58 s; see [Limits](#limits-and-roadmap).*
 
-## Why
+## Who it's for
 
-Hundreds of millions of people have a phone but no affordable data, and many links carry only a few hundred bytes at a time: SMS, LoRa, a speaker and a microphone. A chat answer fits through those links. An interface usually doesn't: a form, a table and a button arrive as kilobytes of JSON or HTML, all or nothing.
+**One device with internet, many phones without it.** Cicada turns a single connected laptop into an AI front desk for the phones beside it. The phones need no data, no Wi-Fi to join, no pairing and no setup at the moment of use. They only need the Cicada web app, installed once while they were online.
 
-Cicada sends an interface as small, independent statements that are useful the moment each one arrives. A flood-relief volunteer with no signal can fill in a registration form that a model wrote for them a minute ago, and the form keeps working offline.
+- **Disaster response.** A flood or storm takes down the cell towers. The relief post has one satellite or wired link. Volunteers' phones still need to register households, check stock and find open clinics. The model writes those screens on the spot, in the volunteers' words, and the post plays them to every phone in the room.
+- **Clinics and aid points without data.** Hundreds of millions of people have a smartphone but can't afford a data bundle. A clinic or NGO desk with one connected laptop can hand a form, a checklist or a lookup table to the phone in the patient's hand, and get the answers back the same way.
+- **Places where radios are off limits.** Some hospital wards, secure sites and exam halls ban or lock down Wi-Fi and Bluetooth. A speaker and a microphone are allowed almost everywhere.
+- **One to many (roadmap).** A speaker reaches every phone in the room at once, and nobody joins a network, so it could scale with the room rather than with a hotspot's client limit. Today the protocol pairs the laptop with one phone; several phones answering at once needs per-phone addressing, which is on the roadmap.
+
+**The bigger idea: AI interfaces in a few hundred bytes.** Sound is the link you can hear in a demo. The real work is making an interface small enough for the worst links there are. The first screen is 516 B. A follow-up change is 53 B, where JSON would resend 834 B ([Bytes](#bytes)). Payloads that small also fit SMS (140 B per message), LoRa radio and satellite texting, and the link code already runs on any transport ([Limits and roadmap](#limits-and-roadmap)).
+
+A chat answer already fits through those links. An interface usually doesn't: a form, a table and a button arrive as kilobytes of JSON or HTML, all or nothing. Cicada sends an interface as small, independent statements that are useful the moment each one arrives, so the phone builds the screen while it is still arriving and keeps working offline.
+
+## Why sound, and not Bluetooth or Wi-Fi?
+
+**If every phone can join a Wi-Fi network, use Wi-Fi.** A laptop hotspot and a local web page are thousands of times faster than sound. Cicada is for the cases where that isn't possible, or isn't practical with a room full of phones you don't control.
+
+| | Sound (Cicada) | Laptop Wi-Fi hotspot | Bluetooth |
+|---|---|---|---|
+| Speed | About 9 B/s | Megabytes per second | Kilobytes per second and up |
+| Setup on each phone | None: open the app and tap Listen | Find the network, type the password, accept "no internet" | Pair, or pick the device in a chooser |
+| Phones at once | One today; everyone in earshot could hear the same screen (roadmap) | Usually up to about 10 clients | A handful of connections per host |
+| Works from a web page | Yes: speaker and mic APIs in the browser | Yes, once joined | Only partly: Web Bluetooth can't advertise, and iOS Safari has none |
+| Allowed where radios are banned | Yes | No | No |
+| Needs | A speaker and a microphone | A laptop that can host a hotspot | Bluetooth on both ends |
+| Range | About 1–2 m | Tens of metres | About 10 m |
+| Can travel through other audio links | Yes, in principle: a PA system, a radio broadcast or a recording (untested) | No | No |
+
+So sound trades speed for reach: zero setup, no radio, and nothing to install beyond a web page. That matters most when the phones belong to strangers, when there's no time to get everyone onto a network, or when radio use isn't allowed. Because the link code runs on a `Transport` interface, a Wi-Fi or Bluetooth transport could sit next to sound. The same small statements would then take milliseconds instead of a minute.
 
 ## How it works
 
@@ -119,6 +145,7 @@ The simulated room models a speaker, the room's echo and noise, a phone micropho
 - **Echoey rooms.** In a simulated room with a long echo (RT60 0.8 s), the default audible protocol fails and ultrasound works, at about 75 s for the first screen. It's a one-line change in `.env`.
 - **iOS is untested.** Android Chrome is the target.
 - **No encryption yet.** Anyone in the room can hear the frames. CRC-8 catches noise, not tampering.
+- **One phone per session.** Several phones can hear the same chirps, but the protocol has no per-phone addressing yet, so only one can answer. Per-phone addressing would let one laptop serve a room.
 - **Next transports:** SMS and LoRa. The link engines run on any `Transport`; sound is one implementation.
 
 ## Spec deviations
