@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { CopyCounter } from "./copies";
 import { createHarness, statementsOf, TEST_IDENTITY } from "./harness";
 import { applyMessage } from "./program";
+import { ReceiverLink, type ReturnCounters } from "./receiver";
 
 const corpus = (name: string) => readFileSync(new URL(`../../../corpus/programs/${name}.oui`, import.meta.url), "utf8");
 const FIRST = statementsOf(corpus("spec-first-screen"));
@@ -365,6 +366,74 @@ describe("return path", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]!.name).toBe("register_household");
     h.stop();
+  });
+
+  describe("after the phone reloads", () => {
+    // The laptop still remembers the phone's earlier msgIds; the reloaded phone must not reuse them.
+    const reload = async (h: ReturnType<typeof createHarness>, counters: ReturnCounters | null) => {
+      h.receiver.stop();
+      const phone = new ReceiverLink({
+        transport: h.toReceiver,
+        identity: TEST_IDENTITY,
+        persistedSession: h.sender.sessionByte,
+        address: 1,
+        nonce: new Uint8Array([1, 2, 3, 4]),
+        counters,
+        clock: h.clock,
+      });
+      await phone.start();
+      return phone;
+    };
+    const setup = async () => {
+      const h = createHarness();
+      const calls: string[] = [];
+      const actions: unknown[] = [];
+      h.sender.events.on("rpcCall", (e) => {
+        const name = (e.args as { name: string }).name;
+        calls.push(name);
+        h.sender.sendRpcResult(e.peer, e.msgId, e.callId, { ok: true, d: { name } });
+      });
+      h.sender.events.on("action", (e) => actions.push(e.payload));
+      await h.start();
+      await h.deliver(FIRST, false);
+      let r: unknown;
+      void h.receiver.call("register_household", { name: "Amina" }).then((x) => (r = x));
+      await h.run(60_000, () => r !== undefined);
+      let acked = false;
+      void h.receiver.sendAction({ t: "c", m: "first" }).then(() => (acked = true));
+      await h.run(60_000, () => acked);
+      return { h, calls, actions };
+    };
+    const callAndAct = async (h: ReturnType<typeof createHarness>, phone: ReceiverLink) => {
+      let r: unknown;
+      void phone.call("register_household", { name: "Bob" }).then((x) => (r = x));
+      await h.run(60_000, () => r !== undefined);
+      let acked = false;
+      void phone.sendAction({ t: "c", m: "second" }).then(() => (acked = true));
+      await h.run(60_000, () => acked);
+      return r;
+    };
+
+    it("a new tap with the saved counters runs, and is not taken for a retry", async () => {
+      const { h, calls, actions } = await setup();
+      const phone = await reload(h, h.receiver.counters);
+      expect(await callAndAct(h, phone)).toEqual({ ok: true, d: { name: "Bob" } });
+      expect(calls).toEqual(["Amina", "Bob"]);
+      expect(actions).toEqual([{ t: "c", m: "first" }, { t: "c", m: "second" }]);
+      phone.stop();
+      h.stop();
+    });
+
+    it("without saved counters, an old id is forgotten after two minutes", async () => {
+      const { h, calls, actions } = await setup();
+      await h.run(121_000);
+      const phone = await reload(h, null);
+      expect(await callAndAct(h, phone)).toEqual({ ok: true, d: { name: "Bob" } });
+      expect(calls).toEqual(["Amina", "Bob"]);
+      expect(actions).toHaveLength(2);
+      phone.stop();
+      h.stop();
+    });
   });
 
   it("return traffic waits while a message is arriving", async () => {

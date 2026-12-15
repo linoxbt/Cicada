@@ -37,7 +37,7 @@ export class BroadcastChannelTransport implements Transport {
   async start(): Promise<void> {
     if (this.channel) return;
     this.channel = new BroadcastChannel(this.opts.channel ?? "cicada");
-    this.channel.onmessage = (ev: MessageEvent<Message>) => {
+    this.channel.onmessage = (ev: { data: Message }) => {
       const m = ev.data;
       if (m.kind === "busy") this.busy.emit(m.busy);
       else if (m.kind === "frame") this.impairer.apply(new Uint8Array(m.bytes), (f) => this.frames.emit(f));

@@ -52,9 +52,16 @@ export class MsgIdCounter {
 
 /** The receiver's call ids, carried in `seq` of RPC frames: 0 to 255 per session, wrapping. */
 export class CallIdAllocator {
-  private n = -1;
+  private n: number;
+  /** `last`: the id handed out last (a saved value after a reload); -1 for none yet. */
+  constructor(last = -1) {
+    this.n = last;
+  }
   next(): number {
     this.n = (this.n + 1) & 0xff;
+    return this.n;
+  }
+  get current(): number {
     return this.n;
   }
 }
@@ -254,24 +261,42 @@ export function callKey(session: number, peer: number, msgId: number, callId: nu
 
 /**
  * Remembers each call's result by key. A second call with the same key gets the first
- * call's promise, finished or not, so the work runs exactly once. Oldest keys are forgotten
- * past `capacity`; call ids wrap at 256, so a session never needs more.
+ * call's promise, finished or not, so the work runs exactly once. A call that failed is
+ * forgotten, so a retry runs it again. Keys older than `ttlMs` are forgotten (a phone's
+ * retries all come within seconds; an old key seen again is a new call after msgId wrap),
+ * and the oldest go past `capacity`.
  */
 export class CallCache<T> {
-  private entries = new Map<string, Promise<T>>();
-  constructor(private readonly capacity = 512) {}
+  private entries = new Map<string, { p: Promise<T>; at: number }>();
+  constructor(
+    private readonly capacity = 512,
+    private readonly ttlMs = 10 * 60_000,
+    private readonly now: () => number = Date.now,
+  ) {}
 
   run(key: string, work: () => Promise<T>): Promise<T> {
+    const t = this.now();
     const hit = this.entries.get(key);
-    if (hit) return hit;
-    const p = work();
-    this.entries.set(key, p);
-    if (this.entries.size > this.capacity) this.entries.delete(this.entries.keys().next().value!);
+    if (hit && t - hit.at <= this.ttlMs) return hit.p;
+    if (hit) this.entries.delete(key);
+    let p: Promise<T>;
+    try {
+      p = work();
+    } catch (err) {
+      return Promise.reject(err);
+    }
+    const entry = { p, at: t };
+    this.entries.set(key, entry);
+    p.catch(() => {
+      if (this.entries.get(key) === entry) this.entries.delete(key);
+    });
+    while (this.entries.size > this.capacity) this.entries.delete(this.entries.keys().next().value!);
     return p;
   }
 
   has(key: string): boolean {
-    return this.entries.has(key);
+    const hit = this.entries.get(key);
+    return !!hit && this.now() - hit.at <= this.ttlMs;
   }
 
   clear(): void {

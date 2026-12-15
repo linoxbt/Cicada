@@ -60,7 +60,7 @@ const turnBody = z.union([
   }),
 ]);
 const fixBody = z.object({ sessionId: z.string().min(1).max(100), statement: z.string().min(1).max(4000), errors: z.array(z.unknown()).max(50) });
-const toolBody = z.object({ name: z.string().min(1).max(100), args: z.unknown(), callKey: z.string().min(1).max(40) });
+const toolBody = z.object({ name: z.string().min(1).max(100), args: z.unknown(), callKey: z.string().min(1).max(200) });
 // demoData: also restart the demo's records (counter back to H-0042, no registrations) and
 // forget answered tool calls, so a rehearsed run and the live one show the same ids.
 const resetBody = z.object({ sessionId: z.string().min(1).max(100), demoData: z.boolean().optional() });

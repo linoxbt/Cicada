@@ -674,7 +674,8 @@ export class SenderConsole {
       const res = await fetch(`${this.api}/api/tool`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ name, args, callKey: key }),
+        // Namespaced by this console: the server's call cache is shared by every console using it.
+        body: JSON.stringify({ name, args, callKey: `${this.sessionId}|${key}` }),
       });
       const r = (await res.json()) as { ok: true; data: unknown } | { ok: false; error: { message: string } };
       // Trimmed before it goes on the air: five rows, one decimal, declared fields (SPEC §13).

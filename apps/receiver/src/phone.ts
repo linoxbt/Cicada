@@ -296,6 +296,7 @@ export class Phone {
       persistedSession: this.restored?.session ?? null,
       address: this.identity.address,
       nonce: this.identity.nonce,
+      counters: this.identity.counters,
     });
     this.transport = transport;
     this.link = link;
@@ -440,9 +441,14 @@ export class Phone {
     });
     link.events.on("address", (e) => {
       // Another phone had this address: the link picked a new one (A18). Keep it for next time.
-      this.identity = { address: e.address, nonce: link.nonce };
+      this.identity = { ...this.identity, address: e.address, nonce: link.nonce };
       saveIdentity(this.storage, this.identity);
       this.set({ address: e.address });
+    });
+    link.events.on("counters", (c) => {
+      // Saved before the tap goes on the air, so a reload right after it cannot reuse its id.
+      this.identity = { ...this.identity, counters: c };
+      saveIdentity(this.storage, this.identity);
     });
     link.events.on("session", (e) => {
       if (e.reset) {

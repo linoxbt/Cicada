@@ -13,7 +13,8 @@
 // CICADA_BLE=1 loads it, and if it is missing the server says how to add it. Whether one
 // laptop can serve several phones at once depends on its Bluetooth stack (see docs/PHASES.md).
 
-import { BLE_DOWNLINK, BLE_SERVICE, BLE_UPLINK, Reassembler, chunkFrame } from "@cicada/transport";
+import { Reassembler, chunkFrame } from "@cicada/transport/ble-chunks";
+import { BLE_DOWNLINK, BLE_SERVICE, BLE_UPLINK } from "@cicada/transport/web-bluetooth";
 import type { Hub } from "./hub";
 
 export const BLENO_PACKAGE = "@stoprocent/bleno";

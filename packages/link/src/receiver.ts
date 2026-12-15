@@ -92,6 +92,18 @@ export interface ReceiverEvents extends Record<string, unknown> {
   error: { code: number; text: string; source: "remote" | "local" };
   /** True while this side is transmitting; `bytes` is the size of the burst. */
   sending: { active: boolean; bytes: number };
+  /**
+   * The phone used a msgId or call id. Save these with the session: after a reload the
+   * phone must not reuse ids the laptop has already answered, or the laptop takes the new
+   * tap for a retry of the old one.
+   */
+  counters: ReturnCounters;
+}
+
+/** The last msgId and call id this phone sent, for the next visit. */
+export interface ReturnCounters {
+  msgId: number;
+  callId: number;
 }
 
 export interface ReceiverLinkOptions {
@@ -103,6 +115,8 @@ export interface ReceiverLinkOptions {
   /** A18: this phone's address and nonce, saved across reloads. Random when not given. */
   address?: number;
   nonce?: Hash4;
+  /** The counters saved last visit (see the `counters` event); from the start when not given. */
+  counters?: ReturnCounters | null;
   clock?: Clock;
   random?: () => number;
   timing?: Partial<LinkTiming>;
@@ -163,8 +177,8 @@ export class ReceiverLink {
   private readonly random: () => number;
   private readonly session: ReceiverSession;
   private readonly channel: ChannelWatch;
-  private readonly msgIds = new MsgIdCounter();
-  private readonly callIds = new CallIdAllocator();
+  private readonly msgIds: MsgIdCounter;
+  private readonly callIds: CallIdAllocator;
   private readonly wake = new Signal();
   private current: Inbound | null = null;
   /** Recently completed msgIds; a duplicate END for one is ACKed again. */
@@ -188,6 +202,15 @@ export class ReceiverLink {
       nonce: opts.nonce ?? randomNonce(),
     });
     this.channel = new ChannelWatch(this.clock);
+    const saved = opts.counters;
+    const valid = (n: unknown, lo: number, hi: number) => typeof n === "number" && Number.isInteger(n) && n >= lo && n <= hi;
+    this.msgIds = new MsgIdCounter(saved && valid(saved.msgId, 0, 255) ? saved.msgId : 0);
+    this.callIds = new CallIdAllocator(saved && valid(saved.callId, -1, 255) ? saved.callId : -1);
+  }
+
+  /** The last msgId and call id sent (save them; see the `counters` event). */
+  get counters(): ReturnCounters {
+    return { msgId: this.msgIds.current, callId: this.callIds.current };
   }
 
   /** A18: this phone's address (1-254), to persist and show. */
@@ -251,6 +274,7 @@ export class ReceiverLink {
     const session = this.session.session;
     if (session === null) return Promise.reject(new Error("no session yet: waiting for the sender's HELLO"));
     const msgId = this.msgIds.next();
+    this.events.emit("counters", this.counters);
     const variants: Frame[][] = [];
     let error: unknown = null;
     for (const enc of encodeJsonVariants(body)) {

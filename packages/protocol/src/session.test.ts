@@ -237,4 +237,35 @@ describe("duplicate RPC_CALL", () => {
     expect(cache.has("a")).toBe(false);
     expect(cache.has("c")).toBe(true);
   });
+  it("forgets a call that failed, so its retry runs again", async () => {
+    const cache = new CallCache<number>();
+    let runs = 0;
+    await expect(cache.run("k", async () => { runs++; throw new Error("network"); })).rejects.toThrow("network");
+    await expect(cache.run("k", async () => ++runs)).resolves.toBe(2);
+    expect(runs).toBe(2);
+  });
+
+  it("forgets keys older than its time limit", async () => {
+    let t = 0;
+    const cache = new CallCache<number>(512, 1000, () => t);
+    let runs = 0;
+    await cache.run("k", async () => ++runs);
+    t = 999;
+    await cache.run("k", async () => ++runs);
+    expect(runs).toBe(1);
+    t = 1001;
+    expect(cache.has("k")).toBe(false);
+    await cache.run("k", async () => ++runs);
+    expect(runs).toBe(2);
+  });
+});
+
+describe("counters restored after a reload", () => {
+  it("continue from the saved values", () => {
+    const m = new MsgIdCounter(254);
+    expect([m.next(), m.next(), m.next()]).toEqual([255, 1, 2]);
+    const c = new CallIdAllocator(255);
+    expect(c.next()).toBe(0);
+    expect(c.current).toBe(0);
+  });
 });

@@ -156,6 +156,12 @@ const MAX_RESEND_COPIES = 3;
  */
 const HELLO_EVERY = 4;
 const CALL_MEMORY = 256;
+/**
+ * How long a handled ACTION or call is remembered. A phone's retries all come within seconds;
+ * the same key much later is a new message (its msgId wrapped, or it was reloaded without its
+ * saved counters), not a retry.
+ */
+const DEDUPE_MS = 120_000;
 
 export class SenderLink {
   readonly events = new Emitter<SenderEvents>();
@@ -172,7 +178,7 @@ export class SenderLink {
   private answeredMsgIds = new Set<number>();
   private lastSend = 0;
   /** Inbound return traffic: reassembly and what was already handled. */
-  private inbound = new Map<string, FragmentBuffer>();
+  private inbound = new Map<string, { buf: FragmentBuffer; at: number }>();
   private copies = new CopyCounter();
   /** Answered tool calls: the result in both encodings, and how often it went out (A16). */
   private results = new Map<string, { variants: Frame[][]; sent: number }>();
@@ -334,7 +340,7 @@ export class SenderLink {
 
   /** Answers a phone's tool call; the result is cached so a repeated RPC_CALL gets it again. */
   sendRpcResult(peer: number, msgId: number, callId: number, body: { ok: true; d: unknown } | { ok: false; e: string }): void {
-    const key = callKey(this.session.session, peer, msgId, callId);
+    const key = this.rpcKey(peer, msgId, callId);
     const header = { dir: SENDER_DIR, type: FrameType.RPC_RESULT, session: this.session.session, msgId, seq: callId, patch: false, peer } as const;
     const variants: Frame[][] = [];
     for (const enc of encodeJsonVariants(body)) {
@@ -468,10 +474,37 @@ export class SenderLink {
     this.wake.notify();
   }
 
+  /**
+   * The phone's address and, once it has joined, its nonce: a different phone that later
+   * takes the same address counts its msgIds from its own start.
+   */
+  private phoneKey(peer: number): string {
+    const nonce = this.session.roster.get(peer)?.nonce;
+    return nonce ? `${peer}.${hash4Hex(nonce)}` : String(peer);
+  }
+
+  /** A phone's call: the server's call key (SPEC §13), qualified by the phone's nonce. */
+  private rpcKey(peer: number, msgId: number, callId: number): string {
+    const base = callKey(this.session.session, peer, msgId, callId);
+    const nonce = this.session.roster.get(peer)?.nonce;
+    return nonce ? `${base}:${hash4Hex(nonce)}` : base;
+  }
+
+  /** The reassembly buffer for `key`, unless it is missing or too old to be a retry. */
+  private recent(key: string): FragmentBuffer | undefined {
+    const e = this.inbound.get(key);
+    if (!e) return undefined;
+    if (this.clock.now() - e.at > DEDUPE_MS) {
+      this.inbound.delete(key);
+      return undefined;
+    }
+    return e.buf;
+  }
+
   private onAction(f: Frame): void {
-    // Each phone counts its own msgIds, so the phone's address is part of the key.
-    const key = `A:${f.peer}:${f.msgId}`;
-    let buf = this.inbound.get(key);
+    // Each phone counts its own msgIds, so the phone is part of the key.
+    const key = `A:${this.phoneKey(f.peer)}:${f.msgId}`;
+    let buf = this.recent(key);
     const ack = frame({ dir: SENDER_DIR, type: FrameType.ACK, session: this.session.session, msgId: f.msgId, peer: f.peer });
     if (buf?.complete) {
       this.queueReply(`ack:${f.peer}:${f.msgId}`, [ack]); // a retry: our ACK was lost
@@ -491,8 +524,8 @@ export class SenderLink {
   }
 
   private onRpcCall(f: Frame): void {
-    const key = callKey(this.session.session, f.peer, f.msgId, f.seq);
-    let buf = this.inbound.get(`R:${key}`);
+    const key = this.rpcKey(f.peer, f.msgId, f.seq);
+    let buf = this.recent(`R:${key}`);
     if (buf?.complete) {
       // A retry: the result was lost. Send it in the other encoding this time (A16).
       const result = this.results.get(key);
@@ -512,7 +545,8 @@ export class SenderLink {
   }
 
   private remember(key: string, buf: FragmentBuffer): void {
-    this.inbound.set(key, buf);
+    this.inbound.delete(key);
+    this.inbound.set(key, { buf, at: this.clock.now() });
     if (this.inbound.size > CALL_MEMORY) this.inbound.delete(this.inbound.keys().next().value!);
   }
 

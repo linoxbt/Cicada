@@ -3,9 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "The Transport interface (SPEC §11), a clock abstraction, and the loopback and BroadcastChannel transports with simulated loss, reordering and duplication",
+  "description": "The Transport interface (SPEC \u00a711), a clock abstraction, and the loopback and BroadcastChannel transports with simulated loss, reordering and duplication",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./ble-chunks": "./src/ble-chunks.ts",
+    "./web-bluetooth": "./src/web-bluetooth.ts",
+    "./websocket": "./src/websocket.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json"

@@ -105,8 +105,11 @@ describe("many phones (A18)", () => {
     void b!.receiver.call("register_household", {}).then((r) => results.push(r));
     await room.run(180_000, () => results.length === 2);
     const s = room.sender.sessionByte;
-    expect(results).toContainEqual({ ok: true, d: { from: 10, key: `${s}:10:2:0` } });
-    expect(results).toContainEqual({ ok: true, d: { from: 20, key: `${s}:20:2:0` } });
+    // The server's key, qualified by each phone's nonce (a later phone on the same address differs).
+    const keyOf = (from: number) => (results as Array<{ d: { from: number; key: string } }>).find((r) => r.d.from === from)!.d.key;
+    expect(keyOf(10)).toMatch(new RegExp(`^${s}:10:2:0:[0-9a-f]{8}$`));
+    expect(keyOf(20)).toMatch(new RegExp(`^${s}:20:2:0:[0-9a-f]{8}$`));
+    expect(keyOf(10).slice(-8)).not.toBe(keyOf(20).slice(-8));
     room.stop();
   }, 30_000);
 
