@@ -36,7 +36,7 @@ import type { AudioConfig } from "@cicada/transport-audio/config";
 import { protocolId } from "@cicada/transport-audio/protocols";
 import { type WebAudioIO, createWebAudioTransport } from "@cicada/transport-audio/web";
 import { TurnPipeline } from "./pipeline";
-import { readSse } from "./sse";
+import { StreamStalledError, readSse } from "./sse";
 import { type StatementError, stateDefaults } from "./validate";
 
 /** A18: "nearby" is the laptop's hub, carrying Wi-Fi and Bluetooth phones alike. */
@@ -261,6 +261,11 @@ export class SenderConsole {
   private phoneBases = new Map<number, { base: string; acked: number; resynced: boolean }>();
   /** Turns run one at a time; taps from several phones wait their turn. */
   private turnChain: Promise<void> = Promise.resolve();
+  /** The running turn's request; aborted by Reset and by a change of link. */
+  private turnAbort: AbortController | null = null;
+  /** Bumped by Reset and a change of link: turns queued before it are dropped. */
+  private epoch = 0;
+  private healthTimer: ReturnType<typeof setTimeout> | null = null;
   private chipBySeq = new Map<string, string>();
   private nearby: WebSocketTransport | null = null;
   private nearbyTimer: ReturnType<typeof setInterval> | null = null;
@@ -315,15 +320,27 @@ export class SenderConsole {
   // Setup
 
   async init(): Promise<void> {
+    if (this.healthTimer) clearTimeout(this.healthTimer);
+    this.healthTimer = null;
     try {
       const res = await fetch(`${this.api}/api/health`);
+      if (!res.ok) throw new Error(`it answered ${res.status}`);
       const health = (await res.json()) as Health;
       this.set({ health, healthError: health.ok ? null : "No model configured on the server: set NEBIUS_API_KEY and NEBIUS_MODEL, or start it with DEMO_REPLAY=1" });
     } catch (err) {
-      this.set({ healthError: `Agent server unreachable: ${String(err)}` });
+      // Started before the server, or the server restarted: keep trying, the page need not be reloaded.
+      this.set({ healthError: `Agent server unreachable (trying again): ${err instanceof Error ? err.message : String(err)}` });
+      this.healthTimer = setTimeout(() => void this.init(), 3000);
       return;
     }
     await this.connect(this.snap.transport);
+  }
+
+  /** Stops the running turn and drops the queued ones. */
+  private abortTurns(): void {
+    this.epoch++;
+    this.turnAbort?.abort();
+    this.turnAbort = null;
   }
 
   async setTransport(kind: TransportKind): Promise<void> {
@@ -349,6 +366,7 @@ export class SenderConsole {
   private async connect(kind: TransportKind): Promise<void> {
     const health = this.snap.health;
     if (!health) return;
+    this.abortTurns();
     this.teardown();
     const mtu = health.link.frameMax;
     let senderTransport: Transport;
@@ -402,8 +420,11 @@ export class SenderConsole {
       await this.sender.start();
     } catch (err) {
       const msg = String(err instanceof Error ? err.message : err);
-      if (kind === "nearby") this.set({ error: `Nearby link failed: ${msg}` });
-      else this.set({ audio: this.snap.audio && { ...this.snap.audio, mic: "failed" }, error: `Microphone failed: ${msg}` });
+      const what = kind === "audio" ? "Microphone" : kind === "nearby" ? "Nearby link" : kind === "broadcast" ? "Browser tab link" : "Link";
+      // Nothing half-started stays behind: Send says it is not connected instead of hanging.
+      this.teardown();
+      if (kind === "audio") this.set({ audio: { mic: "failed", level: 0, busy: false, sampleRate: null, device: null, processing: [] } });
+      this.set({ error: `${what} failed: ${msg}. Pick the link again to retry.` });
       return;
     }
     if (kind === "audio" && this.audioIo) {
@@ -633,12 +654,17 @@ export class SenderConsole {
 
   async sendPrompt(text: string): Promise<void> {
     if (this.snap.busy) return;
+    if (!this.sender) {
+      this.set({ error: this.snap.health ? "No link is running: pick one under Link." : "The agent server is not reachable yet." });
+      return;
+    }
     await this.queueTurn({ user: { text } }, `> ${text}`, ALL_PHONES);
   }
 
   /** Runs turns one after another: a tap from a second phone waits for the first one's answer. */
   private queueTurn(body: { user: { text: string } } | { action: unknown }, label: string | null, to: number): Promise<void> {
-    const run = this.turnChain.then(() => this.runTurn(body, label, to));
+    const epoch = this.epoch;
+    const run = this.turnChain.then(() => (epoch === this.epoch ? this.runTurn(body, label, to) : undefined));
     this.turnChain = run.catch(() => {});
     return run;
   }
@@ -697,6 +723,9 @@ export class SenderConsole {
     if (!sender) return;
     if (label) this.turn("out", label, "");
     this.set({ busy: true, error: null });
+    const abort = new AbortController();
+    this.turnAbort = abort;
+    let done = false;
     const base = this.baseFor(to);
     let pipeline: TurnPipeline | null = null;
     const rec: SentRecord = { patch: false, to, byName: new Map<string, string>(), bySeq: new Map() };
@@ -706,9 +735,10 @@ export class SenderConsole {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ ...this.conversation(to), ...body }),
+        signal: abort.signal,
       });
-      if (!res.ok) throw new Error(`server answered ${res.status}: ${await res.text()}`);
-      for await (const ev of readSse(res)) {
+      if (!res.ok) throw new Error(`server answered ${res.status}: ${(await res.text()).slice(0, 300)}`);
+      for await (const ev of readSse(res, abort.signal)) {
         if (ev.event === "delta") {
           if (!pipeline) {
             const patch = base.trim() !== "";
@@ -721,7 +751,7 @@ export class SenderConsole {
                 this.set({ message: stats, chips: [] });
                 return m;
               },
-              fix: (statement, errors) => this.fix(statement, errors, to),
+              fix: (statement, errors) => this.fix(statement, errors, to, abort.signal),
               events: {
                 queued: (s, fixed) => {
                   rec.byName.set(s.name, s.text);
@@ -742,6 +772,7 @@ export class SenderConsole {
           }
           pipeline.push((JSON.parse(ev.data) as { text: string }).text);
         } else if (ev.event === "done") {
+          done = true;
           const d = JSON.parse(ev.data) as { mode: string; ms: number; tokensOut: number | null; replayed?: { reason: string } };
           const result = pipeline ? await pipeline.end() : { msgId: null, sent: [], dropped: [] };
           const m = this.snap.message;
@@ -751,14 +782,24 @@ export class SenderConsole {
             `${d.mode} · ${result.sent.length} stmts${result.dropped.length ? ` · ${result.dropped.length} dropped` : ""} · ${m?.codecBytes ?? 0} B · ${d.replayed ? `replayed (model ${d.replayed.reason})` : `model ${(d.ms / 1000).toFixed(1)} s`}`,
           );
         } else if (ev.event === "error") {
+          done = true;
           const e = JSON.parse(ev.data) as { code: string; message: string };
           if (pipeline) await pipeline.end();
           this.set({ error: `${e.code}: ${e.message}` });
         }
       }
+      if (!done && !abort.signal.aborted) {
+        // The connection closed mid-answer: finish what arrived, so the phone gets its END.
+        if (pipeline) await pipeline.end();
+        this.set({ error: "The answer was cut off: the server closed the stream before it finished." });
+      }
     } catch (err) {
-      this.set({ error: String(err) });
+      if (abort.signal.aborted) return; // Reset or a change of link: not an error
+      if (pipeline) await pipeline.end().catch(() => {});
+      const text = err instanceof StreamStalledError ? `The answer stalled: ${err.message}.` : err instanceof Error ? err.message : String(err);
+      this.set({ error: text });
     } finally {
+      if (this.turnAbort === abort) this.turnAbort = null;
       this.set({ busy: false });
     }
   }
@@ -770,17 +811,19 @@ export class SenderConsole {
     else this.set({ chips: [...this.snap.chips, { key, name, state, seq: null, ...(note ? { note } : {}) }] });
   }
 
-  private async fix(statement: string, errors: StatementError[], to: number): Promise<string> {
+  private async fix(statement: string, errors: StatementError[], to: number, signal: AbortSignal): Promise<string> {
     const res = await fetch(`${this.api}/api/fix`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ sessionId: this.conversation(to).sessionId, statement, errors }),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
     });
     if (!res.ok) return "";
     return ((await res.json()) as { statements?: string }).statements ?? "";
   }
 
   async reset(): Promise<void> {
+    this.abortTurns();
     this.sender?.reset();
     this.phoneProgram.reset();
     this.sentProgram.reset();

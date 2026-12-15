@@ -29,7 +29,7 @@ export function App({ model }: { model: SenderConsole }) {
         </h2>
         <TurnLog s={s} />
         <div className="row foot">
-          <button className="btn" onClick={() => void model.reset()} disabled={s.busy}>
+          <button className="btn" onClick={() => void model.reset()}>
             Reset
           </button>
           <span className="label">{s.health ? (s.health.replay ? "Replay mode (DEMO_REPLAY=1)" : `Model ${s.health.model}`) : ""}</span>
@@ -342,7 +342,10 @@ function CopyLog({ s }: { s: Snapshot }) {
       1,
     );
   return (
-    <button className="btn" onClick={() => void navigator.clipboard.writeText(log()).then(() => setCopied(true), () => setCopied(false))}>
+    <button className="btn" onClick={() => void navigator.clipboard.writeText(log()).then(() => {
+          setCopied(true);
+          setTimeout(() => setCopied(false), 2000);
+        }, () => setCopied(false))}>
       {copied ? "Copied" : "Copy log"}
     </button>
   );

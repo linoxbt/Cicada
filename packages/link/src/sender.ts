@@ -259,7 +259,12 @@ export class SenderLink {
     for (const u of this.unsubs) u();
     this.unsubs = [];
     this.window?.close();
-    for (const m of this.messages) m.more.notify();
+    // Settle every message: whoever awaits `sent` (a turn on the console) must not hang.
+    for (const m of this.messages) {
+      m.ended = true;
+      m.more.notify();
+      m.markSent();
+    }
     this.wake.notify();
     this.opts.transport.stop();
   }

@@ -5,14 +5,44 @@ export interface SseEvent {
   data: string;
 }
 
-export async function* readSse(res: Response, signal?: AbortSignal): AsyncIterable<SseEvent> {
+/** No bytes for this long: the stream is taken as dead (the server sends at least every token). */
+export const SSE_IDLE_MS = 60_000;
+
+export class StreamStalledError extends Error {
+  constructor(ms: number) {
+    super(`the server sent nothing for ${Math.round(ms / 1000)} s`);
+    this.name = "StreamStalledError";
+  }
+}
+
+/**
+ * Yields the stream's events. Stops when `signal` aborts, and throws StreamStalledError when
+ * nothing arrives for `idleMs`, so a stalled connection cannot hold the console forever.
+ */
+export async function* readSse(res: Response, signal?: AbortSignal, idleMs = SSE_IDLE_MS): AsyncIterable<SseEvent> {
   if (!res.body) return;
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  const onAbort = () => void reader.cancel().catch(() => {});
+  signal?.addEventListener("abort", onAbort);
   let buf = "";
   try {
     for (;;) {
       if (signal?.aborted) return;
-      const { value, done } = await reader.read();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const stalled = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new StreamStalledError(idleMs)), idleMs);
+      });
+      let step: ReadableStreamReadResult<string>;
+      try {
+        step = await Promise.race([reader.read(), stalled]);
+      } catch (err) {
+        if (err instanceof StreamStalledError) void reader.cancel().catch(() => {});
+        throw err;
+      } finally {
+        clearTimeout(timer);
+      }
+      if (signal?.aborted) return;
+      const { value, done } = step;
       if (done) break;
       buf += value;
       let i: number;
@@ -26,7 +56,12 @@ export async function* readSse(res: Response, signal?: AbortSignal): AsyncIterab
     const tail = parseBlock(buf);
     if (tail) yield tail;
   } finally {
-    reader.releaseLock();
+    signal?.removeEventListener("abort", onAbort);
+    try {
+      reader.releaseLock();
+    } catch {
+      // a read still pending on a cancelled stream
+    }
   }
 }
 

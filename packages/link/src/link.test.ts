@@ -34,6 +34,19 @@ describe("link over a clean channel", () => {
     h.stop();
   });
 
+  it("stopping the sender settles a message still being sent", async () => {
+    const h = createHarness();
+    await h.start();
+    const { sent } = h.sender.send(FIRST, { patch: false });
+    await h.run(2_000);
+    let settled = false;
+    void sent.then(() => (settled = true));
+    h.stop();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(settled).toBe(true);
+  });
+
   it("applies patches on the committed base (first screen, clinics, children)", async () => {
     const h = createHarness();
     await h.start();
