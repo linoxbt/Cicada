@@ -13,6 +13,7 @@ film's sections. Run with the video venv: python video/sound.py
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -23,7 +24,7 @@ from scipy import signal
 
 SR = 48_000
 ROOT = Path(__file__).resolve().parent
-OUT = ROOT / "out"
+OUT = ROOT / os.environ.get("VIDEO_OUT", "out")
 F32 = np.float32
 
 

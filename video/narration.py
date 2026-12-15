@@ -3,7 +3,7 @@
 Each scene is a list of sentences. Every sentence is rendered on its own, so the cue sheet
 knows exactly when each one starts and the visuals can land on the words.
 
-Usage: python video/narration.py <models dir> <out dir>
+Usage: python video/narration.py <models dir> <out dir> [full|short]
 Writes <out>/voice/<scene>-<n>.wav and <out>/narration.json.
 """
 import json
@@ -81,18 +81,89 @@ SCENES = [
     ]),
 ]
 
-GAP = 0.32  # silence between sentences inside a scene
+# The short cut (1:55) keeps every scene and the same number of sentences per scene, so the
+# picture's sentence anchors still hold; the lines are tighter and a little faster.
+SHORT = [
+    ("open", 1.0, [
+        "Listen.",
+        "That sound is a user interface.",
+        "A form. A button. A table.",
+        "No Wi-Fi. No signal. No cable.",
+        "This is Cicada.",
+    ]),
+    ("problem", 0.6, [
+        "When a flood takes down the towers, volunteers' phones go dark.",
+        "Their apps need a network to get a new screen.",
+        "One laptop still has a link.",
+        "The phone in hand has nothing.",
+    ]),
+    ("idea", 0.6, [
+        "Cicada bridges that last meter with sound.",
+        "An AI model on the laptop writes the screen.",
+        "Cicada plays it as chirps.",
+        "The phone, in airplane mode, builds it as they arrive.",
+    ]),
+    ("how", 0.6, [
+        "The model writes Open U I Lang, one statement at a time.",
+        "Cicada compresses each statement, and packs it into tiny frames.",
+        "Each frame becomes a chirp.",
+        "Sound is slow. About nine bytes a second.",
+        "The first screen takes five hundred sixteen bytes. As compressed Jason, seven hundred thirty five.",
+        "And updates send only what changed.",
+    ]),
+    ("demo", 0.6, [
+        "Here it is, on the live app.",
+        "Laptop on the left. Phone on the right, offline.",
+    ]),
+    ("first", 0.5, [
+        "First, the volunteer asks for a registration form.",
+        "The model answers, and the chirps begin.",
+        "The header lands first, then the form.",
+        "Six hundred bytes of sound later, the form is complete.",
+    ]),
+    ("register", 0.5, [
+        "Typing costs nothing on the air.",
+        "Tap Register, and the phone chirps back a few bytes.",
+        "Household H, zero zero four two, is registered.",
+        "Three relief packs.",
+    ]),
+    ("patch", 0.5, [
+        "Next, the nearest aid point arrives, as a table under the form.",
+        "Typed details stay. Only the change travelled.",
+    ]),
+    ("recover", 0.5, [
+        "Sound gets lost.",
+        "Here, one statement is dropped on purpose.",
+        "The phone notices the gap, and asks for just that piece.",
+        "One short resend, and the field for children under five appears.",
+    ]),
+    ("proof", 0.6, [
+        "Every frame is checked. Every tap runs once.",
+        "In simulation, ten of ten first screens arrived at one meter.",
+        "Over ninety nine percent recovered, with thirty percent of frames lost.",
+        "The same bytes also go over Wi-Fi or Bluetooth.",
+    ]),
+    ("close", 1.0, [
+        "No internet. No data plan. Just sound.",
+        "Cicada. Interfaces that arrive by sound.",
+    ]),
+]
+
+CUTS = {"full": (SCENES, 0.97, 0.32), "short": (SHORT, 1.1, 0.22)}
+GAP = 0.32  # silence between sentences inside a scene (full cut)
 
 
 def main() -> None:
     models, out = Path(sys.argv[1]), Path(sys.argv[2])
+    cut = sys.argv[3] if len(sys.argv) > 3 else "full"
+    script, speed, gap = CUTS[cut]
     (out / "voice").mkdir(parents=True, exist_ok=True)
     k = Kokoro(str(models / "kokoro-v1.0.onnx"), str(models / "voices-v1.0.bin"))
     scenes = []
-    for sid, lead, lines in SCENES:
+    for sid, lead, lines in script:
         sentences = []
         for i, text in enumerate(lines):
-            samples, sr = k.create(text, voice="af_heart", speed=0.97, lang="en-us")
+            samples, sr = k.create(text, voice="af_heart", speed=speed, lang="en-us")
             samples = np.asarray(samples, dtype=np.float32)
             # Trim the model's leading and trailing near-silence so pauses are ours.
             idx = np.where(np.abs(samples) > 0.004)[0]
@@ -103,8 +174,8 @@ def main() -> None:
             sf.write(path, samples, sr)
             sentences.append({"text": text, "file": str(path), "dur": round(len(samples) / sr, 3)})
             print(f"{sid}-{i} {len(samples)/sr:5.2f}s  {text}")
-        scenes.append({"id": sid, "lead": lead, "gap": GAP, "sentences": sentences})
-    (out / "narration.json").write_text(json.dumps({"sr": 24000, "scenes": scenes}, indent=1))
+        scenes.append({"id": sid, "lead": lead, "gap": gap, "sentences": sentences})
+    (out / "narration.json").write_text(json.dumps({"sr": 24000, "cut": cut, "scenes": scenes}, indent=1))
     total = sum(s["dur"] for sc in scenes for s in sc["sentences"])
     print(f"speech {total:.1f}s")
 

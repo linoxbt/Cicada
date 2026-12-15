@@ -79,6 +79,7 @@ const CAPTION_FIX = [
   [/Open U I/g, "OpenUI"],
   [/G G wave/g, "ggwave"],
   [/Jason/g, "JSON"],
+  [/H, zero zero four two,/g, "H-0042"],
   [/H, zero zero four two/g, "H-0042"],
   [/follow up/g, "follow-up"],
 ];
@@ -277,7 +278,11 @@ function build() {
        <div class="card stat"><div class="label">THE PROTOCOL</div><div class="num c">1×</div><div class="what">Every frame is checked. Lost frames are asked for again. Each tap runs exactly once.</div><div class="src">CRC-8 · NACK · call keys<br>integration test 3</div></div>
        <div class="card stat"><div class="label">FIRST SCREEN</div><div class="num" data-to="10" data-fmt="frac">0/10</div><div class="what">runs delivered the full first screen at one meter.</div><div class="src">Simulated room · Gate C<br>not yet over real air</div></div>
        <div class="card stat"><div class="label">RECOVERY</div><div class="num c" data-to="99.5" data-fmt="pct">0%</div><div class="what">of runs recovered fully with 30% of frames lost.</div><div class="src">Link simulation · M7<br>bar: 95%</div></div>
-       <div class="card stat"><div class="label">OFFLINE</div><div class="num">0 bars</div><div class="what">The phone app installs once, then runs with no network at all.</div><div class="src">Installable web app · M11</div></div>
+       ${
+         cues.cut === "short"
+           ? `<div class="card stat"><div class="label">ANY LINK</div><div class="num">3</div><div class="what">Sound, Wi-Fi or Bluetooth carry the same bytes, to one phone or a room of them.</div><div class="src">Wi-Fi: browser test, two phones<br>Bluetooth: not yet on a real radio</div></div>`
+           : `<div class="card stat"><div class="label">OFFLINE</div><div class="num">0 bars</div><div class="what">The phone app installs once, then runs with no network at all.</div><div class="src">Installable web app · M11</div></div>`
+       }
      </div>`,
   );
 
@@ -612,14 +617,14 @@ function renderIdea(t, a) {
   });
   // The model writes: lines appear during sentence 1.
   $$(".ln", lap).forEach((ln, i) => {
-    const at = S("idea", 1, 0.2 + i * 0.42);
+    const at = S("idea", 1, 0.2 + i * tl.step("idea", 1, 8, 0.42, 0.4));
     const k = P(t, at, at + 0.4);
     op(ln, k > 0 ? 1 : 0.0);
     ln.style.clipPath = `inset(0 ${(1 - k) * 100}% 0 0)`;
   });
   // The phone builds blocks as the sound arrives.
   $$(".blk", ph).forEach((b, i) => {
-    const at = S("idea", 3, 0.4 + i * 0.45);
+    const at = S("idea", 3, 0.4 + i * tl.step("idea", 3, 6, 0.45, 0.6));
     const k = eo(P(t, at, at + 0.35));
     op(b, k);
     tf(b, `scale(${lerp(0.92, 1, k)})`);
@@ -660,12 +665,12 @@ function renderHow(t) {
   const root = els.how;
   const code = $(".code", root);
   const s1 = scene("how").sentences[1];
-  const frameAt = S("how", 1, 4.0);
+  const frameAt = tl.frameAt();
   const partA = win(t, sc.start - 0.1, S("how", 3, -0.4), 0.5);
   op(code, partA * (1 - 0.94 * eo(P(t, frameAt, frameAt + 0.6))));
   const lines = $$(".ln", code);
   lines.forEach((ln, i) => {
-    const at = S("how", 0, 0.3 + i * 0.43);
+    const at = S("how", 0, 0.3 + i * tl.step("how", 0, lines.length, 0.43, 0.6));
     const k = P(t, at, at + 0.38);
     ln.style.clipPath = `inset(0 ${(1 - k) * 100}% 0 0)`;
     // Compression: each line's size flips to its share of the codec total.
@@ -674,7 +679,7 @@ function renderHow(t) {
     $(".sz", ln).textContent = `${c > 0 ? Math.round(len * (516 / 873)) : len} B`;
     $(".sz", ln).style.color = c > 0 ? "#00e5ff" : "";
   });
-  const comp = P(t, S("how", 1, 0.6), S("how", 1, 2.6));
+  const comp = P(t, S("how", 1, 0.6), Math.min(S("how", 1, 2.6), frameAt - 0.1));
   $("#h-bytes").textContent = `${Math.round(lerp(873, 516, eio(comp)))} B`;
 
   const stages = $(".stages", root);
@@ -708,7 +713,7 @@ function renderHow(t) {
   const bA = S("how", 4, 0);
   op(bars, win(t, bA - 0.1, S("how", 5, -0.4), 0.45));
   const rows = $$(".brow", bars);
-  const at = [S("how", 4, 1.0), S("how", 4, 4.4), S("how", 4, 5.6)];
+  const at = tl.barsAt();
   rows.forEach((r, i) => {
     const fill = $(".fill", r);
     const v = Number(fill.dataset.v);

@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { chromium } from "@playwright/test";
 
 const here = new URL(".", import.meta.url).pathname;
-const out = join(here, "out");
+const out = join(here, process.env.VIDEO_OUT ?? "out");
 const data = {
   cues: JSON.parse(readFileSync(join(out, "cues.json"), "utf8")),
   chirps: JSON.parse(readFileSync(join(out, "sfx/chirps.json"), "utf8")),

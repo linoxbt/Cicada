@@ -12,7 +12,16 @@ export function timeline(cues) {
   /** Absolute time of sentence `i` of scene `id`, plus `dt` (negative: before it). */
   const S = (id, i, dt = 0) => scene(id).sentences[i].start + dt;
   const E = (id, i, dt = 0) => scene(id).sentences[i].end + dt;
-  return { scene, S, E };
+  /** Length of sentence `i` of scene `id`. */
+  const D = (id, i) => scene(id).sentences[i].end - scene(id).sentences[i].start;
+  const short = cues.cut === "short";
+  /** Spacing for `n` beats inside sentence `i`, never wider than `max` (the full cut's spacing). */
+  const step = (id, i, n, max, lead = 0.3) => Math.min(max, (D(id, i) - lead) / n);
+  /** When the frame diagram lands in "how": 4 s into sentence 1, or earlier if it is short. */
+  const frameAt = () => S("how", 1, Math.min(4.0, D("how", 1) - 1.4));
+  /** When each byte bar fills in "how" sentence 4, placed on the spoken numbers. */
+  const barsAt = () => (short ? [1.2, 4.2, 5.0] : [1.0, 4.4, 5.6]).map((x) => S("how", 4, x));
+  return { scene, S, E, D, short, step, frameAt, barsAt };
 }
 
 /**
@@ -20,7 +29,7 @@ export function timeline(cues) {
  * kind "sfx": a designed sound (video/sound.py). gain in dB, pan -1..1.
  */
 export function buildEvents(cues) {
-  const { scene, S, E } = timeline(cues);
+  const { scene, S, E, short, step, frameAt, barsAt } = timeline(cues);
   const ev = [];
   const add = (t, kind, name, gain = 0, pan = 0) => ev.push({ t: Math.round(t * 1000) / 1000, kind, name, gain, pan });
 
@@ -47,7 +56,7 @@ export function buildEvents(cues) {
   // IDEA: the first sound across the room.
   add(scene("idea").start - 0.35, "sfx", "whoosh", -9, 0.3);
   add(S("idea", 0, 0.5), "sfx", "draw", -14);
-  for (let i = 0; i < 6; i++) add(S("idea", 1, 0.3 + i * 0.55), "sfx", "type", -16, -0.5);
+  for (let i = 0; i < 6; i++) add(S("idea", 1, 0.3 + i * step("idea", 1, 6, 0.55)), "sfx", "type", -16, -0.5);
   add(S("idea", 2, 0.6), "chirp", "l", -6, -0.35);
   add(S("idea", 3, 0.4), "sfx", "pop", -12, 0.5);
   add(S("idea", 3, 1.3), "sfx", "pop", -12, 0.5);
@@ -55,14 +64,14 @@ export function buildEvents(cues) {
 
   // HOW: the pipeline.
   add(scene("how").start - 0.35, "sfx", "whoosh", -8);
-  for (let i = 0; i < 12; i++) add(S("how", 0, 0.4 + i * 0.5), "sfx", "type", -18);
+  for (let i = 0; i < 12; i++) add(S("how", 0, 0.4 + i * step("how", 0, 12, 0.5, 0.6)), "sfx", "type", -18);
   add(S("how", 1, 0.3), "sfx", "compress", -10);
-  for (let i = 0; i < 5; i++) add(S("how", 1, 4.2 + i * 0.45), "sfx", "tick", -13);
+  for (let i = 0; i < 5; i++) add(frameAt() + 0.2 + i * (short ? 0.3 : 0.45), "sfx", "tick", -13);
   add(S("how", 2, 0.15), "chirp", "m", -7);
   add(S("how", 3, 0.0), "sfx", "sub", -10);
   add(S("how", 4, 0.3), "sfx", "riser", -15);
-  add(S("how", 4, 1.0), "sfx", "bar", -11, -0.3);
-  add(S("how", 4, 4.4), "sfx", "bar", -11, 0.3);
+  add(barsAt()[0], "sfx", "bar", -11, -0.3);
+  add(barsAt()[1], "sfx", "bar", -11, 0.3);
   add(S("how", 5, 0.4), "sfx", "bar", -11, -0.3);
   add(S("how", 5, 1.2), "sfx", "bar", -11, 0.3);
   add(E("how", 5, 0.5), "sfx", "success", -12);
@@ -78,6 +87,8 @@ export function buildEvents(cues) {
   const chirpsFirst = ["hello", "s", "m", "l", "m", "s", "m", "l"];
   let t = S("first", 1, 1.4);
   for (const name of chirpsFirst) {
+    // The short cut has less room: stop before the chirps run into the next scene.
+    if (short && t > E("first", 3, -1.0)) break;
     add(t, "chirp", name, -15, -0.25);
     t += { hello: 1.25, s: 1.05, m: 1.45, l: 1.7 }[name];
   }

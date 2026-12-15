@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { build } from "esbuild";
 
 const here = new URL(".", import.meta.url).pathname;
-const out = join(here, "out/web");
+const out = join(here, process.env.VIDEO_OUT ?? "out", "web");
 mkdirSync(join(out, "fonts"), { recursive: true });
 const require = createRequire(join(here, "../packages/look/package.json"));
 const font = (pkg, file) => join(dirname(require.resolve(`${pkg}/package.json`)), "files", file);
