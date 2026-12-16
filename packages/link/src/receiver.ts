@@ -181,6 +181,12 @@ export class ReceiverLink {
   private readonly callIds: CallIdAllocator;
   private readonly wake = new Signal();
   private current: Inbound | null = null;
+  /**
+   * The first frame of another message heard while `current` is unfinished. The sender moves
+   * on only when it is done with a message, but one corrupt frame that passes CRC-8 can carry
+   * any msgId: the switch waits for a second frame of the new message, then takes both.
+   */
+  private candidate: Frame | null = null;
   /** Recently completed msgIds; a duplicate END for one is ACKed again. */
   private completed = new Map<number, true>();
   private copies = new CopyCounter();
@@ -340,7 +346,8 @@ export class ReceiverLink {
 
   private onBytes(bytes: Uint8Array): void {
     if (!this.running) return;
-    const f = decodeFrame(bytes, this.opts.transport.mtu);
+    // Any frame up to the protocol limit: the other side may send larger frames than this side does.
+    const f = decodeFrame(bytes);
     const at = this.clock.now();
     if (!f) {
       this.events.emit("rejected", { bytes: bytes.length, at });
@@ -363,6 +370,13 @@ export class ReceiverLink {
       this.lastHelloAck = { session: f.session, ack: d.ack };
       this.queueOnce("hello-ack", () => [this.helloAckFrame()], this.replySlot(f, d.ack.phones));
       return;
+    }
+    if (d.kind === "adopted") {
+      // The new session's HELLO came before this frame and is now confirmed (see ReceiverSession).
+      this.resetInbound();
+      this.events.emit("session", { session: f.session, reset: true });
+      this.lastHelloAck = { session: f.session, ack: d.ack };
+      this.queueOnce("hello-ack", () => [this.helloAckFrame()], this.replySlot(f, d.ack.phones));
     }
     switch (f.type) {
       case FrameType.STMT:
@@ -440,8 +454,21 @@ export class ReceiverLink {
     }
     let m = this.current;
     if (m && m.msgId !== f.msgId) {
-      if (!m.done) this.complete(m); // the sender moved on: keep what arrived
+      if (!m.done) {
+        if (this.candidate?.msgId !== f.msgId) {
+          this.candidate = f;
+          return;
+        }
+        // Two frames of the new message: the sender moved on. Keep what arrived of the old one.
+        this.complete(m);
+      }
       m = null;
+    }
+    const held = this.candidate;
+    this.candidate = null;
+    if (held && held.msgId === f.msgId && held !== f) {
+      this.onMessageFrame(held);
+      m = this.current?.msgId === f.msgId ? this.current : null;
     }
     if (!m) m = this.current = this.newInbound(f.msgId);
     m.lastFrameAt = this.clock.now();
@@ -601,6 +628,7 @@ export class ReceiverLink {
   private resetInbound(): void {
     if (this.current) this.clock.clearTimeout(this.current.stall);
     this.current = null;
+    this.candidate = null;
     this.completed.clear();
     this.outbox = this.outbox.filter((o) => o.key === "hello-ack");
     for (const c of this.calls.values()) this.failCall(c, new Error("new session"));

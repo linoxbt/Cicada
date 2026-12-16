@@ -87,7 +87,7 @@ export function isReplyTo(reply: Pick<Frame, "type" | "dir" | "msgId">, localDir
   return reply.dir !== localDir && types.includes(reply.type) && msgIdOwner(reply) === "local" && reply.msgId === msgId;
 }
 
-export type Drop = { kind: "drop"; reason: "echo" | "no-session" | "other-session" | "other-peer" | "bad-hello" };
+export type Drop = { kind: "drop"; reason: "echo" | "no-session" | "other-session" | "other-peer" | "bad-hello" | "unconfirmed-hello" };
 
 // ---------------------------------------------------------------------------------------
 // Receiver (phone)
@@ -96,10 +96,18 @@ export type ReceiverDecision =
   | Drop
   | { kind: "accept" }
   /** Answer with HELLO_ACK. `reset`: a new session replaced the old one ("New session"). */
-  | { kind: "hello"; ack: HelloAck; reset: boolean; mismatch: ErrorCode | null };
+  | { kind: "hello"; ack: HelloAck; reset: boolean; mismatch: ErrorCode | null }
+  /** A new session's HELLO was confirmed by this frame: reset, answer HELLO_ACK, take the frame. */
+  | { kind: "adopted"; ack: HelloAck };
 
 export class ReceiverSession {
   private sessionByte: number | null;
+  /**
+   * A HELLO for a new session while one is held, waiting to be confirmed. CRC-8 lets about one
+   * corrupt frame in 256 through: a HELLO with a damaged session byte must not wipe the screen.
+   * A second HELLO, or any later frame, with the same session confirms it.
+   */
+  private pending: { session: number; ack: HelloAck } | null = null;
   /** This phone's address (A18): downlink frames for another address are not for it. */
   address: number;
   /** This phone's identity nonce, sent in HELLO_ACK. */
@@ -131,9 +139,22 @@ export class ReceiverSession {
       if (!hello || f.session === 0) return { kind: "drop", reason: "bad-hello" };
       const mismatch = helloMismatch(hello, this.ours);
       if (mismatch !== null) return { kind: "hello", ack: { ...hello, ok: false, nonce: this.nonce }, reset: false, mismatch };
+      const ack: HelloAck = { ...hello, ok: true, nonce: this.nonce };
       const reset = this.sessionByte !== null && this.sessionByte !== f.session;
+      if (reset && this.pending?.session !== f.session) {
+        this.pending = { session: f.session, ack };
+        return { kind: "drop", reason: "unconfirmed-hello" };
+      }
+      this.pending = null;
       this.sessionByte = f.session;
-      return { kind: "hello", ack: { ...hello, ok: true, nonce: this.nonce }, reset, mismatch: null };
+      return { kind: "hello", ack, reset, mismatch: null };
+    }
+    if (this.pending && f.session === this.pending.session) {
+      // The frame after a new session's HELLO confirms it: adopt it, then take the frame.
+      const { ack } = this.pending;
+      this.pending = null;
+      this.sessionByte = f.session;
+      return { kind: "adopted", ack };
     }
     if (this.sessionByte === null) return { kind: "drop", reason: "no-session" };
     if (f.session !== this.sessionByte) return { kind: "drop", reason: "other-session" };
@@ -171,6 +192,11 @@ export class SenderSession {
   private sessionByte: number;
   private acked = false;
   private blockedFlag = false;
+  /**
+   * Phones that answered HELLO with ok = 0 (another build). They are left out; the room is
+   * blocked only while no phone that can read this laptop has answered.
+   */
+  readonly incompatible = new Set<number>();
   readonly msgIds = new MsgIdCounter();
   /** Phones heard in this session, by address (A18). */
   readonly roster = new Map<number, RosterEntry>();
@@ -199,6 +225,7 @@ export class SenderSession {
     this.acked = false;
     this.blockedFlag = false;
     this.roster.clear();
+    this.incompatible.clear();
   }
 
   /** Phones that are expected to answer: heard, and not gone quiet for MAX_MISSES messages. */
@@ -214,10 +241,15 @@ export class SenderSession {
       const ack = decodeHelloAck(f.payload);
       if (!ack) return { kind: "drop", reason: "bad-hello" };
       if (!ack.ok) {
-        // One phone on another build blocks the room: the laptop cannot speak a language it lacks.
-        this.blockedFlag = true;
+        // A phone on another build cannot read this laptop. Leave it out; with no other phone
+        // to talk to, the laptop stops sending (it cannot speak a language the phone lacks).
+        this.incompatible.add(f.peer);
+        this.roster.delete(f.peer);
+        if (!this.acked) this.blockedFlag = true;
         return { kind: "version-mismatch", peer: f.peer };
       }
+      this.incompatible.delete(f.peer);
+      this.blockedFlag = false;
       if (known?.nonce && !hash4Equal(known.nonce, ack.nonce)) return { kind: "address-taken", peer: f.peer, nonce: ack.nonce };
       this.acked = true;
       if (known) {

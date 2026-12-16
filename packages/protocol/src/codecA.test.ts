@@ -124,3 +124,17 @@ describe("minify over the corpus", () => {
     }
   });
 });
+
+describe("decompression limit", () => {
+  it("refuses a payload that inflates past 64 KB, and keeps decoding normal ones", async () => {
+    const { deflateRaw } = await import("pako");
+    const { MAX_DECODED_BYTES, decodeBytes } = await import("./codecA");
+    const { DICT } = await import("./dict.generated");
+    const bomb = deflateRaw(new Uint8Array(MAX_DECODED_BYTES + 1), { level: 9, dictionary: DICT });
+    expect(bomb.length).toBeLessThan(300);
+    expect(decodeBytes(bomb, 1)).toBeNull();
+    const ok = deflateRaw(new Uint8Array(MAX_DECODED_BYTES), { level: 9, dictionary: DICT });
+    expect(decodeBytes(ok, 1)?.length).toBe(MAX_DECODED_BYTES);
+    expect(decodeBytes(new Uint8Array([1, 2, 3]), 1)).toBeNull();
+  });
+});

@@ -67,7 +67,8 @@ export interface SenderEvents extends Record<string, unknown> {
   /** A18: a phone joined the roster (`joined`), or moved off a taken address (`moved`). */
   phone: { address: number; nonce: Hash4 | null; joined: boolean };
   /** HELLO_ACK ok = 0: blocking "Receiver has a different Cicada version". Nothing more is sent. */
-  blocked: { session: number };
+  /** A phone answered HELLO with another build. `room`: no phone that can read this laptop is left. */
+  blocked: { session: number; peer: number; room: boolean };
   /** A statement is about to be transmitted for the first time. */
   statementSending: { msgId: number; seq: number; name: string };
   /** A statement left in a frame for the first time, with its seq. */
@@ -372,7 +373,8 @@ export class SenderLink {
 
   private onBytes(bytes: Uint8Array): void {
     if (!this.running) return;
-    const f = decodeFrame(bytes, this.opts.transport.mtu);
+    // Any frame up to the protocol limit: the other side may send larger frames than this side does.
+    const f = decodeFrame(bytes);
     const at = this.clock.now();
     if (!f) {
       this.events.emit("rejected", { bytes: bytes.length, at });
@@ -383,7 +385,7 @@ export class SenderLink {
     const d = this.session.handle(f, at);
     if (d.kind === "drop") return;
     if (d.kind === "version-mismatch") {
-      this.events.emit("blocked", { session: f.session });
+      this.events.emit("blocked", { session: f.session, peer: d.peer, room: this.session.blocked });
       this.wake.notify();
       return;
     }

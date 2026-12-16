@@ -83,14 +83,32 @@ describe("ReceiverSession", () => {
     expect(r.handle(stmt(42))).toEqual({ kind: "accept" });
   });
 
-  it("treats a HELLO with a new session as a sender reset", () => {
+  it("treats a confirmed HELLO with a new session as a sender reset", () => {
     const r = new ReceiverSession(ours, 42);
     expect(r.handle(stmt(42))).toEqual({ kind: "accept" });
+    // One HELLO for a new session is not enough: its session byte may be a corrupted one.
+    expect(r.handle(helloFrame(77))).toEqual({ kind: "drop", reason: "unconfirmed-hello" });
+    expect(r.session).toBe(42);
     const d = r.handle(helloFrame(77));
     expect(d.kind === "hello" && d.reset).toBe(true);
     expect(r.session).toBe(77);
     expect(r.handle(stmt(42))).toEqual({ kind: "drop", reason: "other-session" });
     expect(r.handle(stmt(77))).toEqual({ kind: "accept" });
+  });
+
+  it("adopts a new session when the frame after its HELLO carries it", () => {
+    const r = new ReceiverSession(ours, 42);
+    r.handle(helloFrame(77));
+    expect(r.handle(stmt(77))).toMatchObject({ kind: "adopted", ack: { ok: true } });
+    expect(r.session).toBe(77);
+  });
+
+  it("keeps its session when a HELLO's session byte was corrupted", () => {
+    const r = new ReceiverSession(ours, 42);
+    expect(r.handle(helloFrame(13))).toEqual({ kind: "drop", reason: "unconfirmed-hello" });
+    expect(r.handle(stmt(42))).toEqual({ kind: "accept" });
+    expect(r.handle(stmt(42, 1, 1))).toEqual({ kind: "accept" });
+    expect(r.session).toBe(42);
   });
 
   it("re-acknowledges a repeated HELLO for the same session without resetting", () => {

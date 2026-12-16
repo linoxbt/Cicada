@@ -18,6 +18,8 @@ export interface RoomOptions {
   /** Each phone's address; defaults to 10, 20, 30, ... */
   addresses?: number[];
   nonces?: Hash4[];
+  /** Per phone, what its build can decode (a different libHash: a phone on another build). */
+  identities?: Array<Partial<typeof TEST_IDENTITY> | undefined>;
 }
 
 export interface RoomPhone {
@@ -39,7 +41,7 @@ export function createRoom(opts: RoomOptions) {
     const transport = new FilterTransport(ep);
     const receiver = new ReceiverLink({
       transport,
-      identity: TEST_IDENTITY,
+      identity: { ...TEST_IDENTITY, ...opts.identities?.[i] },
       address: opts.addresses?.[i] ?? 10 * (i + 1),
       nonce: opts.nonces?.[i] ?? new Uint8Array([i + 1, 0xaa, 0xbb, 0xcc]),
       clock,

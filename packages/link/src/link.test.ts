@@ -4,6 +4,10 @@ import { describe, expect, it } from "vitest";
 import { CopyCounter } from "./copies";
 import { createHarness, statementsOf, TEST_IDENTITY } from "./harness";
 import { applyMessage } from "./program";
+import { encodeHello } from "@cicada/protocol";
+
+/** A valid HELLO payload for the harness's identity. */
+const helloPayload = (_h: unknown) => encodeHello({ ...TEST_IDENTITY, protocolId: 1, frameMax: 120, phones: 1 });
 import { ReceiverLink, type ReturnCounters } from "./receiver";
 
 const corpus = (name: string) => readFileSync(new URL(`../../../corpus/programs/${name}.oui`, import.meta.url), "utf8");
@@ -31,6 +35,37 @@ describe("link over a clean channel", () => {
     expect(acked).toEqual([c!.msgId]);
     expect(h.sender.synced).toBe(true);
     expect(h.receiver.sessionByte).toBe(h.sender.sessionByte);
+    h.stop();
+  });
+
+  it("one corrupt frame with another msgId does not cut the screen short", async () => {
+    const h = createHarness();
+    await h.start();
+    let injected = false;
+    h.sender.events.on("statementSent", (e) => {
+      if (injected || e.seq !== 2) return;
+      injected = true;
+      // As if a frame's msgId byte were damaged and CRC-8 still passed.
+      h.toReceiver.inject(frame({ dir: 0, type: FrameType.STMT, session: h.sender.sessionByte, msgId: (e.msgId % 255) + 7, seq: 0, payload: new Uint8Array([1, 2, 3]) }));
+    });
+    const c = await h.deliver(FIRST, false);
+    expect(injected).toBe(true);
+    expect(c).toMatchObject({ missing: [] });
+    expect(h.program.base.split("\n")).toHaveLength(FIRST.length);
+    h.stop();
+  });
+
+  it("one corrupt HELLO does not wipe the screen", async () => {
+    const h = createHarness();
+    const sessions: boolean[] = [];
+    h.receiver.events.on("session", (e) => sessions.push(e.reset));
+    await h.start();
+    await h.deliver(FIRST, false);
+    const before = h.program.base;
+    h.toReceiver.inject(frame({ dir: 0, type: FrameType.HELLO, session: (h.sender.sessionByte % 250) + 3, msgId: 0, payload: helloPayload(h) }));
+    await h.deliver(CLINICS, true);
+    expect(sessions).toEqual([false]);
+    expect(h.program.base.length).toBeGreaterThan(before.length);
     h.stop();
   });
 

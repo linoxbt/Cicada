@@ -159,4 +159,17 @@ describe("many phones (A18)", () => {
     expect(ackedAt).toBeGreaterThan(start);
     room.stop();
   }, 30_000);
+
+  it("leaves out a phone on another build and keeps serving the others", async () => {
+    const room = createRoom({ phones: 2, identities: [undefined, { libHash: new Uint8Array([9, 9, 9, 9]) }] });
+    const blocked: Array<{ peer: number; room: boolean }> = [];
+    room.sender.events.on("blocked", (e) => blocked.push({ peer: e.peer, room: e.room }));
+    await room.start();
+    room.sender.rollCall();
+    await room.run(60_000, () => room.sender.phones.length === 1 && blocked.length > 0);
+    expect(room.sender.blocked).toBe(false);
+    expect(room.sender.phones).toEqual([room.phones[0]!.receiver.address]);
+    expect(blocked.some((b) => b.peer === room.phones[1]!.receiver.address)).toBe(true);
+    room.stop();
+  }, 30_000);
 });

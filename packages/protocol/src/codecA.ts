@@ -6,7 +6,7 @@
 // JSON.stringify. Decoding never throws: corrupt input gives null, so the caller can drop the
 // statement and let NACK recover it.
 
-import { deflateRaw, inflateRaw } from "pako";
+import { Inflate, deflateRaw } from "pako";
 import { DICT } from "./dict.generated";
 import { Codec } from "./frames";
 
@@ -36,12 +36,35 @@ export function encodeBytesVariants(raw: Uint8Array, dict: Uint8Array = DICT): [
   return z.length < raw.length ? [a, r] : [r, a];
 }
 
-export function decodeBytes(bytes: Uint8Array, codec: number, dict: Uint8Array = DICT): Uint8Array | null {
-  if (codec === Codec.RAW) return bytes;
+/**
+ * The most a payload may inflate to. A statement or a tool result is a few hundred bytes; a
+ * crafted deflate stream can expand about a thousandfold, so decoding stops past this.
+ */
+export const MAX_DECODED_BYTES = 64 * 1024;
+
+class TooLarge extends Error {}
+
+export function decodeBytes(bytes: Uint8Array, codec: number, dict: Uint8Array = DICT, max = MAX_DECODED_BYTES): Uint8Array | null {
+  if (codec === Codec.RAW) return bytes.length <= max ? bytes : null;
   if (codec !== Codec.A) return null; // codec B is a stretch goal and not built
   try {
-    const out = inflateRaw(bytes, { dictionary: dict });
-    return out instanceof Uint8Array ? out : null;
+    const inf = new Inflate({ raw: true, dictionary: dict, chunkSize: 4096 });
+    const parts: Uint8Array[] = [];
+    let total = 0;
+    inf.onData = (chunk: Uint8Array) => {
+      total += chunk.length;
+      if (total > max) throw new TooLarge();
+      parts.push(chunk);
+    };
+    inf.push(bytes, true);
+    if (inf.err || !inf.ended) return null;
+    const out = new Uint8Array(total);
+    let at = 0;
+    for (const p of parts) {
+      out.set(p, at);
+      at += p.length;
+    }
+    return out;
   } catch {
     return null;
   }
