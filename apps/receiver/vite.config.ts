@@ -13,6 +13,25 @@ import { VitePWA } from "vite-plugin-pwa";
 // The phone is offline, so the audio settings are built in: the four CICADA_* values of the
 // repository's .env (A12), validated here, and nothing else from it. The URL can override
 // them (see optionsFromUrl).
+/**
+ * Same-origin only. ggwave's Emscripten bindings build named functions with `new Function`
+ * when they load, hence unsafe-eval; WebAssembly needs wasm-unsafe-eval; React and OpenUI set
+ * inline styles. Remote scripts, images and inline scripts stay blocked.
+ */
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self' data:",
+  "connect-src 'self' ws: wss:",
+  "worker-src 'self' blob:",
+  "media-src 'self' blob:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'none'",
+].join("; ");
+
 export default defineConfig(({ mode }) => {
   const env = { ...loadEnv(mode, "../..", "CICADA_"), ...process.env };
   const audio = audioConfigFrom(env);
@@ -24,8 +43,18 @@ export default defineConfig(({ mode }) => {
       // M11: an installable app that loads in airplane mode. The service worker precaches the
       // whole build (ggwave's WebAssembly is inside the JS bundle, the AudioWorklet is its own
       // file), and serves index.html for any page under /phone/. Production builds only.
+      // Production pages get a strict Content-Security-Policy: model-written screens may hold
+      // markdown, and nothing in them may load a remote image or script (the dev server's
+      // inline preamble is why it is build-only).
+      {
+        name: "cicada-csp",
+        apply: "build",
+        transformIndexHtml: (html: string) =>
+          html.replace("<head>", `<head>\n    <meta http-equiv="Content-Security-Policy" content="${CSP}" />`),
+      },
       VitePWA({
-        registerType: "autoUpdate",
+        // A new version waits until the app is next opened: no reload in the middle of a demo.
+        registerType: "prompt",
         injectRegister: "script",
         includeAssets: ["apple-touch-icon.png"],
         manifest: {

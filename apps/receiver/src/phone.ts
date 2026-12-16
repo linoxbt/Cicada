@@ -148,6 +148,11 @@ export class Phone {
   /** What the last visit saved, until open() has checked it belongs to this build. */
   private restored: Saved | null;
   private formState: Record<string, unknown> = {};
+  /**
+   * What a Renderer that mounts now starts from. It changes only when the screen is cleared, never
+   * on a keystroke: OpenUI re-initialises its form store whenever this value changes (audit A4).
+   */
+  private mountState: Record<string, unknown> = {};
   /** This build's library hash, once open() has computed it. */
   private libSha = "";
   private status: Omit<StatusInput, "now"> = { receiving: null, waitingFor: null, sending: null, completed: null, newSessionAt: null, unsyncedAt: null };
@@ -162,6 +167,8 @@ export class Phone {
   private timer: ReturnType<typeof setInterval> | null = null;
   private tools: Record<string, ToolFunction> = {};
   private starting = false;
+  /** Wi-Fi: the next attempt to reach the hub after a failed start. */
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private audio: { transport: AudioTransport; io: WebAudioIO; wake: ScreenWakeLock } | null = null;
 
   constructor(
@@ -173,6 +180,7 @@ export class Phone {
     this.restored = load(storage);
     this.program = new ReceiverProgram(this.restored?.program ?? "");
     this.formState = this.restored?.formState ?? {};
+    this.mountState = this.formState;
     this.snap = {
       ready: false,
       transport: options.transport,
@@ -202,9 +210,12 @@ export class Phone {
     };
   }
 
-  /** The form state the last visit saved, for the Renderer's `initialState`. */
+  /**
+   * The form state for a Renderer that mounts now: what the last visit saved, or {} once a new
+   * session or another build cleared the screen (the old values must not reappear in a new form).
+   */
   get initialState(): Record<string, unknown> {
-    return this.restored?.formState ?? {};
+    return this.mountState;
   }
 
   /** The Renderer's state changed (a field was typed in): save it with the screen. */
@@ -259,6 +270,8 @@ export class Phone {
    */
   async useBluetooth(): Promise<void> {
     if (this.link || this.starting) return;
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
     this.options.transport = "bluetooth";
     this.set({ transport: "bluetooth", audio: null, error: null });
     await this.start();
@@ -283,6 +296,7 @@ export class Phone {
       clear(this.storage);
       this.restored = null;
       this.formState = {};
+      this.mountState = {};
       this.program.reset();
       this.set({ program: "", session: null });
     }
@@ -308,7 +322,19 @@ export class Phone {
       link.stop();
       this.link = null;
       this.transport = null;
+      // Nothing half-open stays behind: a second tap gets a fresh microphone and wake lock.
+      this.audio?.wake.release();
+      void this.audio?.io.close().catch(() => {});
+      this.audio = null;
       this.set(startError(kind, err));
+      if (kind === "wifi") {
+        // No tap needed for Wi-Fi: keep trying, so a phone opened before the laptop joins later.
+        this.set({ error: `${this.snap.error} Trying again…` });
+        this.retryTimer = setTimeout(() => {
+          this.retryTimer = null;
+          void this.start();
+        }, 3000);
+      }
       return;
     }
     if (this.audio) await this.audioStarted();
@@ -317,7 +343,7 @@ export class Phone {
       window.addEventListener("online", this.onNetwork);
       window.addEventListener("offline", this.onNetwork);
     }
-    this.set({ ready: true, versions: { ...this.snap.versions, library: `${lib.version} ${lib.sha256.slice(0, 8)}` } });
+    this.set({ ready: true, error: null, versions: { ...this.snap.versions, library: `${lib.version} ${lib.sha256.slice(0, 8)}` } });
   }
 
   private makeTransport(kind: TransportKind): Transport {
@@ -360,6 +386,8 @@ export class Phone {
   }
 
   stop(): void {
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
     this.audio?.wake.release();
     void this.audio?.io.close().catch(() => {});
     this.audio = null;
@@ -389,6 +417,14 @@ export class Phone {
   }
 
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /**
+   * A link inside a generated screen was tapped. The phone is offline and the text came from a
+   * model: it never navigates away (which would also leave the app mid-demo).
+   */
+  linkTapped(href: string): void {
+    this.showToast(`Link not opened offline: ${href.slice(0, 60)}`);
+  }
 
   private showToast(text: string): void {
     if (this.toastTimer) clearTimeout(this.toastTimer);
@@ -455,6 +491,7 @@ export class Phone {
         this.program.reset();
         this.msgId = null;
         this.formState = {};
+      this.mountState = {};
         this.set({ program: "", streaming: false, chips: [], bytesIn: 0, bytes: null });
         this.setStatus({ receiving: null, waitingFor: null, newSessionAt: Date.now() });
       }

@@ -44,7 +44,18 @@ export function App({ phone }: { phone: Phone }) {
           <StartButtons phone={phone} s={s} />
         </div>
       )}
-      <main className={`screen ${s.program ? "" : "idle"}`} data-testid="screen">
+      <main
+        className={`screen ${s.program ? "" : "idle"}`}
+        data-testid="screen"
+        onClickCapture={(e) => {
+          // Links in model-written text never take the phone off the app (see linkTapped).
+          const a = (e.target as Element | null)?.closest?.("a[href]");
+          if (!a) return;
+          e.preventDefault();
+          e.stopPropagation();
+          phone.linkTapped(a.getAttribute("href") ?? "");
+        }}
+      >
         {s.program ? (
           <Renderer
             library={library}
