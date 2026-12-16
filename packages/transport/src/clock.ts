@@ -42,6 +42,9 @@ interface Pending {
   fn: () => void;
 }
 
+/** More timers than this firing at one simulated instant means a timer loop, not work. */
+export const MAX_TIMERS_PER_INSTANT = 100_000;
+
 /**
  * A simulated clock for tests. Timers fire only when `run` or `advance` moves time forward;
  * between timers, pending promise callbacks are allowed to settle, so async code that waits
@@ -77,6 +80,7 @@ export class VirtualClock implements Clock {
 
   /** Runs timers until none are left, or simulated time reaches `limitMs`. Returns the time. */
   async runUntil(limitMs: number, stop: () => boolean = () => false): Promise<number> {
+    let sameInstant = 0;
     for (;;) {
       await settle();
       if (stop()) return this.t;
@@ -85,6 +89,13 @@ export class VirtualClock implements Clock {
         if (Number.isFinite(limitMs)) this.t = Math.max(this.t, limitMs);
         await settle();
         return this.t;
+      }
+      // A timer that keeps re-arming itself at the same instant would spin here forever and
+      // eat all memory (it happened once, with a wait computed a fraction of a ms short).
+      // Fail loudly instead (audit A6).
+      sameInstant = next.at === this.t ? sameInstant + 1 : 0;
+      if (sameInstant > MAX_TIMERS_PER_INSTANT) {
+        throw new Error(`VirtualClock: more than ${MAX_TIMERS_PER_INSTANT} timers at t=${this.t} ms; a timer re-arms itself without moving time`);
       }
       this.timers.delete(next.id);
       this.t = next.at;

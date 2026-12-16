@@ -172,3 +172,36 @@ describe("BroadcastChannelTransport", () => {
     rx.stop();
   });
 });
+
+describe("audit A6: clock and broadcast guards", () => {
+  it("the virtual clock fails loudly on a timer that re-arms itself at the same instant", async () => {
+    const { VirtualClock, MAX_TIMERS_PER_INSTANT } = await import("./clock");
+    const clock = new VirtualClock();
+    const loop = () => void clock.setTimeout(loop, 0);
+    loop();
+    await expect(clock.runUntil(1000)).rejects.toThrow(/re-arms itself/);
+    expect(MAX_TIMERS_PER_INSTANT).toBeGreaterThan(1000);
+  });
+
+  it("another tab's busy ends by itself if that tab never says it stopped", async () => {
+    const { VirtualClock } = await import("./clock");
+    const { BroadcastChannelTransport, BUSY_MARGIN_MS } = await import("./broadcast");
+    const clock = new VirtualClock();
+    const a = new BroadcastChannelTransport({ channel: "audit-a6", clock });
+    const b = new BroadcastChannelTransport({ channel: "audit-a6", clock });
+    await a.start();
+    await b.start();
+    const states: boolean[] = [];
+    b.onBusyChange((x) => states.push(x));
+    // Tab A says "busy" and vanishes without a word (closed mid-send).
+    const raw = new BroadcastChannel("audit-a6");
+    raw.postMessage({ kind: "busy", busy: true });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(states).toEqual([true]);
+    await clock.advance(10_000 + BUSY_MARGIN_MS); // longer than any frame
+    expect(states).toEqual([true, false]);
+    raw.close();
+    a.stop();
+    b.stop();
+  });
+});

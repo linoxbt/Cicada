@@ -90,4 +90,39 @@ describe("Web Bluetooth transport (A18)", () => {
     const t = new WebBluetoothTransport({});
     await expect(t.start()).rejects.toThrow(/no Web Bluetooth/);
   });
+
+  it("one reconnect at a time: a drop during a reconnect does not start a second (audit A6)", async () => {
+    const laptop = fakeLaptop();
+    const t = new WebBluetoothTransport({ bluetooth: laptop.bluetooth, retryMinMs: 20 });
+    const got: Uint8Array[] = [];
+    t.onFrame((f) => got.push(f));
+    await t.start();
+    laptop.drop();
+    laptop.drop(); // a second event for the same loss
+    await wait(120);
+    expect(t.state).toBe("open");
+    expect(laptop.connects()).toBe(2); // one reconnect, not two
+    laptop.push(new Uint8Array([9, 8, 7]));
+    expect(got).toEqual([new Uint8Array([9, 8, 7])]); // and one listener: the frame arrives once
+    t.stop();
+  });
+
+  it("a failed first connect leaves nothing running (audit A6)", async () => {
+    const laptop = fakeLaptop();
+    const bluetooth = {
+      requestDevice: async () => {
+        const d = await laptop.bluetooth.requestDevice();
+        d.gatt!.connect = async () => {
+          throw new Error("out of range");
+        };
+        return d;
+      },
+    };
+    const t = new WebBluetoothTransport({ bluetooth, retryMinMs: 10 });
+    await expect(t.start()).rejects.toThrow(/out of range/);
+    expect(t.state).toBe("closed");
+    laptop.drop();
+    await wait(60);
+    expect(t.state).toBe("closed"); // no retry loop behind a failed start
+  });
 });

@@ -25,6 +25,9 @@ export function voiceProcessingLeftOn(settings: MediaTrackSettings): string[] {
   return VOICE_PROCESSING.filter((k) => settings[k] === true);
 }
 
+/** How long past a sound's own length play() waits for `ended` before giving up. */
+export const PLAY_GUARD_MS = 2000;
+
 export class WebAudioIO implements AudioIO {
   readonly ctx: AudioContext;
   private stream: MediaStream | null = null;
@@ -70,18 +73,39 @@ export class WebAudioIO implements AudioIO {
     this.device = { label: track?.label || "microphone", sampleRate: settings.sampleRate ?? null, processing: voiceProcessingLeftOn(settings) };
   }
 
-  play(samples: Float32Array<ArrayBuffer>): Promise<void> {
-    return new Promise((resolve) => {
+  /** Output delay the context reports (device buffers): this side's sound is still leaving after play() ends. */
+  get outputLatencyMs(): number {
+    const c = this.ctx as AudioContext & { outputLatency?: number };
+    return ((c.outputLatency ?? 0) + (c.baseLatency ?? 0)) * 1000;
+  }
+
+  async play(samples: Float32Array<ArrayBuffer>): Promise<void> {
+    // Android suspends a context in the background or on an audio interruption. A suspended
+    // context never ends a source, so every later send would wait forever (audit A6).
+    if (this.ctx.state === "suspended") await this.ctx.resume().catch(() => {});
+    await new Promise<void>((resolve) => {
       const buffer = this.ctx.createBuffer(1, samples.length, this.ctx.sampleRate);
       buffer.copyToChannel(samples, 0);
       const src = this.ctx.createBufferSource();
       src.buffer = buffer;
       src.connect(this.ctx.destination);
-      src.onended = () => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(guard);
+        try {
+          src.stop();
+        } catch {
+          /* never started or already stopped */
+        }
         src.disconnect();
         this.playing.delete(src);
         resolve();
       };
+      // If `ended` never comes (the context stalled), give up a little after the sound's length.
+      const guard = setTimeout(finish, (samples.length / this.ctx.sampleRate) * 1000 + PLAY_GUARD_MS);
+      src.onended = finish;
       this.playing.add(src);
       src.start();
     });

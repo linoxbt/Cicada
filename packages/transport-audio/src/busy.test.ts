@@ -76,6 +76,18 @@ describe("BusyDetector", () => {
     expect(tone.slice(10).every(Boolean)).toBe(true);
   });
 
+  it("relearns ordinary room noise within a window after the microphone was covered (audit A6)", () => {
+    // A covered microphone gives near silence and drags the floor down; the room's ordinary noise
+    // then reads as loud. The floor must come back on its own, or the side stays "busy" and never
+    // replies. This is why loud chunks still feed the floor (see the note in busy.ts).
+    const d = new BusyDetector(CHUNK_MS, { floorWindowMs: 3000 });
+    const b = new BandLevel(FS, "audible");
+    run(d, b, [[2, 0, 0]], 0.002);
+    run(d, b, [[1, 0, 0]], 0.00001); // covered
+    const after = run(d, b, [[5, 0, 0]], 0.002);
+    expect(after.slice(-Math.round(1000 / CHUNK_MS)).some(Boolean)).toBe(false);
+  });
+
   it("ignores chunks while this side plays or its echo rings", () => {
     const d = new BusyDetector(CHUNK_MS);
     const b = new BandLevel(FS, "audible");

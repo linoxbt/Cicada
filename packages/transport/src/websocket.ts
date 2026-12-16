@@ -50,6 +50,8 @@ export class WebSocketTransport implements Transport {
   private readonly states = new Listeners<SocketState>();
   private ws: SocketLike | null = null;
   private stopped = true;
+  private starting: Promise<void> | null = null;
+  private cancelStart: (() => void) | null = null;
   private retryMs: number;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private current: SocketState = "closed";
@@ -68,9 +70,10 @@ export class WebSocketTransport implements Transport {
 
   /** Resolves on the first connection; rejects if the hub does not answer in time. */
   start(): Promise<void> {
-    if (!this.stopped) return Promise.resolve();
+    // A second start() while the first is still connecting waits for the same answer (audit A6).
+    if (!this.stopped) return this.starting ?? Promise.resolve();
     this.stopped = false;
-    return new Promise((resolve, reject) => {
+    this.starting = new Promise<void>((resolve, reject) => {
       const timeoutMs = this.opts.connectTimeoutMs ?? 8000;
       let settled = false;
       const timer = setTimeout(() => {
@@ -87,8 +90,22 @@ export class WebSocketTransport implements Transport {
         off();
         resolve();
       });
+      // stop() during the wait ends it at once instead of after the timeout.
+      this.cancelStart = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        off();
+        reject(new Error("the Wi-Fi link was stopped while connecting"));
+      };
       this.connect();
     });
+    const p = this.starting;
+    void p.then(
+      () => this.starting === p && (this.starting = null),
+      () => this.starting === p && (this.starting = null),
+    );
+    return p;
   }
 
   private setState(s: SocketState): void {
@@ -167,6 +184,9 @@ export class WebSocketTransport implements Transport {
     this.stopped = true;
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.retryTimer = null;
+    const cancel = this.cancelStart;
+    this.cancelStart = null;
+    cancel?.();
     const ws = this.ws;
     this.ws = null;
     try {
@@ -198,6 +218,8 @@ function hostOf(url: string): string {
  */
 export function hubUrl(pageUrl: string, role: "laptop" | "phone", room?: string): string {
   const u = new URL(pageUrl);
-  const q = new URLSearchParams({ role, ...(room ? { room } : {}) });
+  // The join key the console put in the phone's link travels on to the hub (see apps/server/src/hub.ts).
+  const key = u.searchParams.get("key");
+  const q = new URLSearchParams({ role, ...(room ? { room } : {}), ...(key ? { key } : {}) });
   return `${u.protocol === "https:" ? "wss:" : "ws:"}//${u.host}/api/link?${q}`;
 }

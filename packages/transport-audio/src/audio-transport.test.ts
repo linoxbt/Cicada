@@ -199,3 +199,43 @@ describe("AudioTransport over a perfect wire", () => {
   }, 180_000);
 });
 
+
+describe("AudioTransport start and stop (audit A6)", () => {
+  /** A microphone that opens only when the test says so, counting opens and closes. */
+  function slowMic() {
+    let open: () => void = () => {};
+    const io = {
+      sampleRate: 48_000,
+      starts: 0,
+      stops: 0,
+      start: () => {
+        io.starts++;
+        return new Promise<void>((r) => (open = r));
+      },
+      play: () => Promise.resolve(),
+      stop: () => {
+        io.stops++;
+      },
+    };
+    return { io, open: () => open() };
+  }
+
+  it("a stop while the microphone is opening wins: the start fails and releases the mic", async () => {
+    const mic = slowMic();
+    const t = new AudioTransport({ io: mic.io, config: DEFAULT_AUDIO_CONFIG, clock: new VirtualClock(), ggwave: gg });
+    const started = t.start();
+    await new Promise((r) => setTimeout(r, 0));
+    t.stop();
+    mic.open();
+    await expect(started).rejects.toThrow(/stopped while starting/);
+    expect(mic.io.stops).toBe(2); // stop(), then the late stream
+    await expect(t.send(new Uint8Array([1]))).rejects.toThrow(/not started/);
+    // And it can start again from scratch.
+    const again = t.start();
+    await new Promise((r) => setTimeout(r, 0));
+    mic.open();
+    await again;
+    expect(mic.io.starts).toBe(2);
+    t.stop();
+  });
+});

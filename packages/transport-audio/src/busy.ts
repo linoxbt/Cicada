@@ -9,6 +9,14 @@
 // after `hangoverMs` without a loud chunk, which bridges the 150 ms gaps inside a message. The
 // spec's 1.5 s idle rule is applied by the link on top of this (ChannelWatch.quiet), for every
 // transport alike.
+//
+// Loud chunks feed the floor too (audit A6, reviewed). Keeping them out stops a long signal from
+// raising the floor, but a covered microphone or a moment of digital silence then sets a floor
+// so low that ordinary room noise reads as loud and is never learned: the side stays "busy" and
+// never replies (seen in the mic-cover test). With them in, the floor recovers within a window.
+// The cost: more than `floorWindowMs` of unbroken loudness raises the floor. Frames are at most
+// 13.6 s with quiet gaps, so that happens only where the gaps ring, in an echoey room, where the
+// documented setting is ultrasound (docs/GATE_C.md).
 
 import { BAND_HZ, type Band } from "./protocols";
 

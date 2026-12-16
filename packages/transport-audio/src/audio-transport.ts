@@ -23,6 +23,8 @@ export interface AudioIO {
   /** Plays samples; resolves when the last one has played. */
   play(samples: Float32Array<ArrayBuffer>): Promise<void>;
   stop(): void;
+  /** Delay between play() ending and the last sample leaving the speaker, if the device reports it. */
+  readonly outputLatencyMs?: number;
 }
 
 export interface AudioTransportOptions {
@@ -73,6 +75,8 @@ export class AudioTransport implements Transport {
   private echoUntil = Number.NEGATIVE_INFINITY;
   private busy = false;
   private running = false;
+  /** Bumped by every begin() and stop(), so a start that outlives a stop can tell. */
+  private generation = 0;
   private starting: Promise<void> | null = null;
 
   constructor(private readonly opts: AudioTransportOptions) {
@@ -99,20 +103,36 @@ export class AudioTransport implements Transport {
 
   private async begin(): Promise<void> {
     const { io, config } = this.opts;
+    // stop() during a start bumps the generation: the start must not come back to life after it.
+    const generation = ++this.generation;
     const gg = this.opts.ggwave ?? (await loadGgwave());
+    if (generation !== this.generation) throw new Error("audio transport stopped while starting");
     // One decoder, in the deployment's DSS mode, listening to the one protocol (A11, A12).
-    this.modem = createModem(gg, { sampleRate: io.sampleRate, dss: config.dss, rxProtocols: [config.protocol] });
+    const modem = createModem(gg, { sampleRate: io.sampleRate, dss: config.dss, rxProtocols: [config.protocol] });
+    this.modem = modem;
     this.band = new BandLevel(io.sampleRate, bandOf(config.protocol));
-    this.detector = new BusyDetector((this.modem.captureChunk / io.sampleRate) * 1000, this.opts.busy);
+    this.detector = new BusyDetector((modem.captureChunk / io.sampleRate) * 1000, this.opts.busy);
     this.running = true;
     try {
-      await io.start(this.modem.captureChunk, (samples) => this.onChunk(samples));
+      await io.start(modem.captureChunk, (samples) => this.onChunk(samples));
     } catch (err) {
-      this.running = false;
-      this.modem.dispose();
-      this.modem = null;
+      if (generation === this.generation) this.running = false;
+      this.release(modem);
       throw err;
     }
+    if (generation !== this.generation) {
+      // Stopped while the microphone was opening: stop() ran before there was a stream to close.
+      io.stop();
+      this.release(modem);
+      throw new Error("audio transport stopped while starting");
+    }
+  }
+
+  /** Disposes a modem once: stop() may already have disposed it. */
+  private release(modem: Modem): void {
+    if (this.modem !== modem) return;
+    this.modem = null;
+    modem.dispose();
   }
 
   send(frame: Uint8Array): Promise<void> {
@@ -121,7 +141,12 @@ export class AudioTransport implements Transport {
     const modem = this.modem;
     const { protocol, volume } = this.opts.config;
     // Encode now, while the bytes are known; play in order, one transmission at a time.
-    const wave = modem.encode(frame, protocol, volume);
+    let wave: Float32Array<ArrayBuffer>;
+    try {
+      wave = modem.encode(frame, protocol, volume);
+    } catch (err) {
+      return Promise.reject(err); // e.g. an empty frame: a rejected promise, never a throw (audit A6)
+    }
     const p = this.chain.then(() => this.play(wave));
     this.chain = p.catch(() => {});
     return p;
@@ -137,7 +162,8 @@ export class AudioTransport implements Transport {
       this.stats.playedS += wave.length / this.opts.io.sampleRate;
     } finally {
       this.playing = false;
-      this.echoUntil = this.clock.now() + (this.opts.selfTailMs ?? DEFAULT_SELF_TAIL_MS);
+      // The echo keeps ringing for the tail, and the device's output buffer adds its own delay.
+      this.echoUntil = this.clock.now() + (this.opts.selfTailMs ?? DEFAULT_SELF_TAIL_MS) + (this.opts.io.outputLatencyMs ?? 0);
       this.updateBusy(false);
     }
   }
@@ -180,6 +206,7 @@ export class AudioTransport implements Transport {
   }
 
   stop(): void {
+    this.generation++;
     this.running = false;
     this.starting = null;
     this.opts.io.stop();

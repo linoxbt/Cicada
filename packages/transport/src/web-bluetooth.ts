@@ -65,7 +65,10 @@ export class WebBluetoothTransport implements Transport {
   private readonly frames = new Listeners<Uint8Array>();
   private readonly busy = new Listeners<boolean>();
   private readonly states = new Listeners<SocketState>();
-  private readonly reassembler: Reassembler;
+  private reassembler: Reassembler;
+  /** The connect in flight, so a drop during it cannot start a second one (audit A6). */
+  private connecting: Promise<void> | null = null;
+  private down: GattCharacteristic | null = null;
   private readonly stream: number;
   private counter = 0;
   private device: BluetoothDeviceLike | null = null;
@@ -102,12 +105,18 @@ export class WebBluetoothTransport implements Transport {
 
   /** Shows the browser's device picker (call it from a tap), then connects. */
   async start(): Promise<void> {
-    if (!this.stopped) return;
+    if (!this.stopped) return this.connecting ?? undefined;
     const device = await this.bt().requestDevice({ filters: [{ services: [BLE_SERVICE] }] });
     this.stopped = false;
     this.device = device;
     device.addEventListener("gattserverdisconnected", this.onDisconnected);
-    await this.connect();
+    try {
+      await this.connect();
+    } catch (err) {
+      // A failed first connect leaves nothing running: no listener, no retries (audit A6).
+      this.stop();
+      throw err;
+    }
   }
 
   private setState(s: SocketState): void {
@@ -116,28 +125,49 @@ export class WebBluetoothTransport implements Transport {
     this.states.emit(s);
   }
 
-  private async connect(): Promise<void> {
+  private connect(): Promise<void> {
+    this.connecting ??= this.openGatt().finally(() => (this.connecting = null));
+    return this.connecting;
+  }
+
+  private async openGatt(): Promise<void> {
     const gatt = this.device?.gatt;
     if (!gatt) throw new Error("the picked device has no GATT server");
+    const live = () => {
+      if (this.stopped) throw new Error("bluetooth stopped while connecting");
+    };
     this.setState("connecting");
     const server = await gatt.connect();
+    live();
     const service = await server.getPrimaryService(BLE_SERVICE);
+    live();
     const down = await service.getCharacteristic(BLE_DOWNLINK);
-    this.uplink = await service.getCharacteristic(BLE_UPLINK);
-    down.addEventListener("characteristicvaluechanged", (ev) => {
-      const v = (ev.target as GattCharacteristic).value;
-      if (!v) return;
-      const frame = this.reassembler.push(new Uint8Array(v.buffer, v.byteOffset, v.byteLength));
-      if (frame) this.impairer.apply(frame, (f) => this.frames.emit(f));
-    });
+    const up = await service.getCharacteristic(BLE_UPLINK);
+    live();
+    // A frame cut by the drop must not be glued to the next connection's chunks, and a
+    // characteristic object Chrome hands back again must not get a second listener.
+    this.reassembler = new Reassembler(this.mtu + 16);
+    this.down?.removeEventListener("characteristicvaluechanged", this.onValue);
+    this.down = down;
+    down.addEventListener("characteristicvaluechanged", this.onValue);
     await down.startNotifications();
+    live();
+    this.uplink = up;
     this.retryMs = this.opts.retryMinMs ?? 500;
     this.setState("open");
   }
 
+  private onValue = (ev: Event): void => {
+    const v = (ev.target as GattCharacteristic).value;
+    if (!v) return;
+    const frame = this.reassembler.push(new Uint8Array(v.buffer, v.byteOffset, v.byteLength));
+    if (frame) this.impairer.apply(frame, (f) => this.frames.emit(f));
+  };
+
   private onDisconnected = (): void => {
     this.uplink = null;
-    if (this.stopped) return;
+    // A connect in flight fails on its own and comes back here; a retry already waits.
+    if (this.stopped || this.connecting || this.retryTimer) return;
     this.setState("closed");
     const wait = this.retryMs;
     this.retryMs = Math.min(this.retryMs * 2, this.opts.retryMaxMs ?? 5000);
@@ -191,6 +221,8 @@ export class WebBluetoothTransport implements Transport {
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.retryTimer = null;
     this.device?.removeEventListener("gattserverdisconnected", this.onDisconnected);
+    this.down?.removeEventListener("characteristicvaluechanged", this.onValue);
+    this.down = null;
     try {
       this.device?.gatt?.disconnect();
     } catch {

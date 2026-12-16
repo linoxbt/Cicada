@@ -84,42 +84,47 @@ export async function startBluetooth(opts: BluetoothOptions): Promise<Bluetooth>
 function bridge(bleno: BlenoLike, opts: BluetoothOptions, log: (l: string) => void): Bluetooth {
   const name = opts.name ?? "Cicada";
   const C = bleno.Characteristic;
-  const subscribers = new Set<{ close(): void }>();
   const reassembler = new Reassembler(256);
   const uplinkStream = opts.hub.attach("phone", () => {}); // only sends: phones' frames into the hub
   let state: BluetoothState = bleno.state === "poweredOn" ? "on" : "off";
   let reason: string | null = null;
   let downCounter = 0;
-  let sub: { close(): void } | null = null;
+  // One hub attachment feeds every subscriber while anyone is subscribed (audit A6). bleno does
+  // not say which phone unsubscribed, so the old per-phone handles closed the latest phone's,
+  // cutting off a phone that was still there. Now nobody is cut off on a guess: a callback is
+  // dropped when it throws (its phone is gone), and all of them when the last phone leaves.
+  // Phones tell frames apart by address, as on every link.
+  let subscribed = 0;
+  const updates = new Set<(data: Buffer) => void>();
+  let down: { close(): void } | null = null;
 
   const downlink = new C({
     uuid: bare(BLE_DOWNLINK),
     properties: ["notify"],
-    onSubscribe: (_max, update) => {
-      const handle = opts.hub.attach("phone", (frame) => {
+    onSubscribe: (_max, cb) => {
+      updates.add(cb);
+      subscribed++;
+      down ??= opts.hub.attach("phone", (frame) => {
         const { chunks, counter } = chunkFrame(frame, 1, downCounter);
         downCounter = counter;
-        for (const c of chunks) {
+        for (const update of [...updates]) {
           try {
-            update(Buffer.from(c));
+            for (const c of chunks) update(Buffer.from(c));
           } catch {
-            /* the phone went away mid-frame; its unsubscribe follows */
+            updates.delete(update); // that phone went away
           }
         }
       });
-      subscribers.add(handle);
-      log(`bluetooth: a phone subscribed (${subscribers.size} now)`);
-      sub = handle;
+      log(`bluetooth: a phone subscribed (${subscribed} now)`);
     },
     onUnsubscribe: () => {
-      // bleno does not say which phone left; with one subscription per characteristic (the
-      // usual case) it is the latest.
-      if (sub) {
-        sub.close();
-        subscribers.delete(sub);
-        sub = [...subscribers].at(-1) ?? null;
+      subscribed = Math.max(0, subscribed - 1);
+      if (subscribed === 0) {
+        down?.close();
+        down = null;
+        updates.clear();
       }
-      log(`bluetooth: a phone unsubscribed (${subscribers.size} now)`);
+      log(`bluetooth: a phone unsubscribed (${subscribed} now)`);
     },
   });
 
@@ -164,11 +169,13 @@ function bridge(bleno: BlenoLike, opts: BluetoothOptions, log: (l: string) => vo
 
   return {
     state: () => state,
-    connected: () => subscribers.size,
+    connected: () => subscribed,
     reason: () => reason,
     stop: () => {
-      for (const s of subscribers) s.close();
-      subscribers.clear();
+      down?.close();
+      down = null;
+      updates.clear();
+      subscribed = 0;
       uplinkStream.close();
       bleno.stopAdvertising();
       bleno.disconnect?.();
