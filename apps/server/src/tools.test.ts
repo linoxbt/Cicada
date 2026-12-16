@@ -95,6 +95,24 @@ describe("registrations_summary", () => {
   });
 });
 
+describe("today in the venue's time zone (audit A11)", () => {
+  it("counts by the configured zone, not the server's UTC clock", () => {
+    // 23:30 UTC on Dec 12 is already Dec 13 in Lagos (UTC+1).
+    let now = new Date(Date.UTC(2026, 11, 12, 23, 30));
+    const lagos = new DemoStore(() => now, "Africa/Lagos");
+    const utc = new DemoStore(() => now, "UTC");
+    for (const s of [lagos, utc]) ok(runTool("register_household", { name: "Ada", size: "1", need: "water" }, s));
+    now = new Date(Date.UTC(2026, 11, 13, 9, 0));
+    const water = (s: DemoStore) => (ok(runTool("registrations_summary", {}, s)) as { rows: { need: string; count: number }[] }).rows[1]?.count;
+    expect(water(lagos)).toBe(1); // same Lagos day
+    expect(water(utc)).toBe(0); // a new UTC day
+  });
+
+  it("refuses an unknown zone at start", () => {
+    expect(() => new DemoStore(undefined, "Mars/Olympus")).toThrow(RangeError);
+  });
+});
+
 describe("runTool", () => {
   it("refuses unknown tools, including inherited object keys", () => {
     for (const name of ["delete_everything", "toString", "__proto__", "constructor"]) {

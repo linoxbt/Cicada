@@ -19,6 +19,7 @@ const { app, model, replay } = boot(process.env, {
     addresses: lanAddresses(),
     bluetooth: ble ? ble.state() : null,
     connected: { wifi: hub?.stats().phones ?? 0, bluetooth: ble?.connected() ?? 0 },
+    ...(hub ? { key: hub.key } : {}),
   }),
 });
 const port = Number(process.env.PORT) || 8787;
@@ -29,3 +30,16 @@ const server = serve({ fetch: app.fetch, port, hostname: "127.0.0.1" }, (info) =
 });
 hub = attachHub(server, { log: (l) => console.log(l) });
 if (process.env.CICADA_BLE === "1") ble = await startBluetooth({ hub, name: process.env.CICADA_BLE_NAME || "Cicada", log: (l) => console.log(l) });
+
+// Ctrl-C or a stop signal: close the hub's sockets and the HTTP server, then exit.
+let closing = false;
+const shutdown = (signal: string) => {
+  if (closing) return;
+  closing = true;
+  console.log(`${signal}: shutting down`);
+  hub?.close();
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 3000).unref();
+};
+process.on("SIGINT", () => shutdown("SIGINT"));
+process.on("SIGTERM", () => shutdown("SIGTERM"));

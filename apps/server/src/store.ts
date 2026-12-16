@@ -45,15 +45,25 @@ export function packsFor(size: Registration["size"]): number {
   return size === "5" ? 3 : size === "3" ? 2 : 1;
 }
 
-const sameLocalDay = (a: Date, b: Date) =>
-  a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+/**
+ * The calendar day of `d` in `timeZone` (or the server's own zone). On Vercel the server runs in
+ * UTC, so without CICADA_TZ "today" would end at UTC midnight, not the venue's (audit A11).
+ */
+export function dayKey(d: Date, timeZone?: string): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+}
 
 export class DemoStore {
   private counter = FIRST_COUNTER;
   private readonly registrations: Registration[] = [];
 
-  /** `now` is injectable so tests control "today". */
-  constructor(private readonly now: () => Date = () => new Date()) {}
+  /** `now` is injectable so tests control "today"; `timeZone` defaults to CICADA_TZ, then the server's zone. */
+  constructor(
+    private readonly now: () => Date = () => new Date(),
+    private readonly timeZone: string | undefined = process.env.CICADA_TZ || undefined,
+  ) {
+    if (this.timeZone) dayKey(new Date(), this.timeZone); // throws RangeError on an unknown zone, at start
+  }
 
   nextId(prefix: string): string {
     this.counter += 1;
@@ -77,7 +87,8 @@ export class DemoStore {
   /** Today's registrations counted by urgent need, every need listed (zero included) in a fixed order. */
   summarize(): { need: Need; count: number }[] {
     const today = this.now();
-    const todays = this.registrations.filter((r) => sameLocalDay(r.at, today));
+    const key = dayKey(today, this.timeZone);
+    const todays = this.registrations.filter((r) => dayKey(r.at, this.timeZone) === key);
     return NEEDS.map((need) => ({ need, count: todays.filter((r) => r.need === need).length }));
   }
 

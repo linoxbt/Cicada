@@ -32,6 +32,8 @@ export interface ChatRequest {
 export interface ChatChunk {
   text: string;
   usage?: { promptTokens: number; completionTokens: number };
+  /** Why the model stopped ("stop", "length", ...), on the last chunk when the backend says. */
+  finish?: string;
 }
 
 /** A streaming chat backend. The real one wraps the OpenAI SDK; tests pass a fake. */
@@ -57,6 +59,8 @@ export interface CompletionResult {
   ms: number;
   firstTokenMs: number | null;
   attempts: number;
+  /** The backend's finish reason; "length" means max_tokens cut the answer off. */
+  finish: string | null;
 }
 
 export function createNebiusClient(env: NodeJS.ProcessEnv = process.env): OpenAI {
@@ -82,7 +86,12 @@ export function nebiusStreamer(client: OpenAI): ChatStreamer {
     for await (const chunk of stream) {
       const text = chunk.choices[0]?.delta?.content ?? "";
       const u = chunk.usage;
-      yield u ? { text, usage: { promptTokens: u.prompt_tokens, completionTokens: u.completion_tokens } } : { text };
+      const finish = chunk.choices[0]?.finish_reason ?? undefined;
+      yield {
+        text,
+        ...(u ? { usage: { promptTokens: u.prompt_tokens, completionTokens: u.completion_tokens } } : {}),
+        ...(finish ? { finish } : {}),
+      };
     }
   };
 }
@@ -126,9 +135,11 @@ export async function complete(streamer: ChatStreamer, req: ChatRequest, opts: C
     let text = "";
     let firstTokenMs: number | null = null;
     let usage: ChatChunk["usage"];
+    let finish: string | null = null;
     try {
       for await (const chunk of streamer(req, ac.signal)) {
         if (chunk.usage) usage = chunk.usage;
+        if (chunk.finish) finish = chunk.finish;
         if (chunk.text) {
           if (firstTokenMs === null) {
             firstTokenMs = performance.now() - t0;
@@ -145,6 +156,7 @@ export async function complete(streamer: ChatStreamer, req: ChatRequest, opts: C
         ms: performance.now() - t0,
         firstTokenMs,
         attempts: attempt,
+        finish,
       };
     } catch (err) {
       if (opts.signal?.aborted) throw err;

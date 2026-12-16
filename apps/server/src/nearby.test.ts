@@ -21,6 +21,7 @@ import { Hono } from "hono";
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { type BlenoLike, type CharacteristicOptions, startBluetooth } from "./ble";
+import { WebSocket as WsClient } from "ws";
 import { type Hub, attachHub } from "./hub";
 
 const FIRST = statementsOf(readFileSync(new URL("../../../corpus/programs/spec-first-screen.oui", import.meta.url), "utf8"));
@@ -80,7 +81,7 @@ function fakeRadio() {
     return Object.assign(new EventTarget(), { name: "Cicada", gatt });
   };
   const bluetooth: BluetoothLike = { requestDevice: async () => device() };
-  return { bleno, bluetooth, written: () => written };
+  return { bleno, bluetooth, written: () => written, downlink: () => chars.get(bare(BLE_DOWNLINK))! };
 }
 
 const until = async (cond: () => boolean, ms = 15_000) => {
@@ -182,5 +183,72 @@ describe("nearby link: Wi-Fi hub and Bluetooth bridge (A18)", () => {
     hub.close(); // terminates every socket; the transport keeps trying
     await until(() => states.includes("closed"));
     expect(t.state).not.toBe("open");
+  });
+
+  describe("who may join", () => {
+    /** Opens a raw socket and reports the HTTP status of the answer (101 when it joined). */
+    const status = (url: string, headers: Record<string, string> = {}) =>
+      new Promise<number>((resolve) => {
+        const ws = new WsClient(url, { headers });
+        ws.on("open", () => {
+          ws.close();
+          resolve(101);
+        });
+        ws.on("unexpected-response", (_req, res) => resolve(res.statusCode ?? 0));
+        ws.on("error", () => resolve(0));
+      });
+    const stranger = { "x-forwarded-for": "192.0.2.77" }; // seen through the console's proxy
+
+    it("lets a phone on the Wi-Fi in only with the join key", async () => {
+      const { hub, url } = await startServer();
+      expect(await status(`${url}?role=phone`, stranger)).toBe(403);
+      expect(await status(`${url}?role=phone&key=wrong`, stranger)).toBe(403);
+      expect(await status(`${url}?role=phone&key=${hub.key}`, stranger)).toBe(101);
+    });
+
+    it("takes the laptop's side only from the laptop itself", async () => {
+      const { hub, url } = await startServer();
+      expect(await status(`${url}?role=laptop&key=${hub.key}`, stranger)).toBe(403);
+      expect(await status(`${url}?role=laptop`)).toBe(101);
+    });
+
+    it("refuses a page from another site, even on the laptop", async () => {
+      const { url } = await startServer();
+      expect(await status(`${url}?role=laptop`, { origin: "https://evil.example" })).toBe(403);
+      const host = new URL(url).host;
+      expect(await status(`${url}?role=laptop`, { origin: `http://${host}` })).toBe(101);
+    });
+
+    it("closes upgrades on any other path instead of leaving them open", async () => {
+      const { url } = await startServer();
+      expect(await status(url.replace("/api/link", "/elsewhere"))).toBe(404);
+    });
+  });
+});
+describe("Bluetooth subscriptions on the laptop (audit A6)", () => {
+  it("sends each frame once to every subscriber and keeps phones that did not leave", async () => {
+    const { hub } = await startServer();
+    const radio = fakeRadio();
+    const ble = await startBluetooth({ hub, bleno: radio.bleno });
+    cleanup.push(() => ble.stop());
+    const laptop = hub.attach("laptop", () => {});
+    cleanup.push(() => laptop.close());
+    const got = { a: 0, b: 0 };
+    const down = radio.downlink();
+    // Two phones subscribe; then one of them leaves, and bleno does not say which.
+    down.onSubscribe!(20, () => void got.a++);
+    down.onSubscribe!(20, () => void got.b++);
+    expect(ble.connected()).toBe(2);
+    laptop.send(new Uint8Array([1, 2, 3]));
+    await until(() => got.a === 1 && got.b === 1);
+    down.onUnsubscribe!();
+    expect(ble.connected()).toBe(1);
+    laptop.send(new Uint8Array([4, 5, 6]));
+    await until(() => got.a + got.b === 4);
+    expect(got).toEqual({ a: 2, b: 2 }); // one chunk per frame each: nobody cut off, nothing doubled
+    down.onUnsubscribe!();
+    laptop.send(new Uint8Array([7]));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(got.a + got.b).toBe(4); // the last phone left: nothing is sent
   });
 });

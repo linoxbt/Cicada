@@ -96,6 +96,8 @@ export interface Health {
     addresses: string[];
     bluetooth: "on" | "off" | "unavailable" | null;
     connected: { wifi: number; bluetooth: number };
+    /** The phones' join key; only a console on the laptop itself is told it. */
+    key?: string;
   };
 }
 
@@ -111,8 +113,9 @@ export interface NearbyState {
  * The page phones open to join over Wi-Fi: this console's own host, or, when the console is
  * open on localhost, each of the laptop's LAN addresses on the same port.
  */
-export function joinUrls(page: { protocol: string; hostname: string; host: string; port: string }, addresses: string[]): string[] {
-  const path = "/phone/?transport=wifi";
+export function joinUrls(page: { protocol: string; hostname: string; host: string; port: string }, addresses: string[], key?: string): string[] {
+  // The hub lets a phone in only with its join key (hub.ts), so the link carries it.
+  const path = `/phone/?transport=wifi${key ? `&key=${encodeURIComponent(key)}` : ""}`;
   const local = page.hostname === "localhost" || page.hostname === "127.0.0.1" || page.hostname === "[::1]";
   if (!local) return [`${page.protocol}//${page.host}${path}`];
   return addresses.map((a) => `${page.protocol}//${a}${page.port ? `:${page.port}` : ""}${path}`);
@@ -436,7 +439,7 @@ export class SenderConsole {
 
   private nearbyState(h: Health, socket: SocketState): NearbyState {
     const local = h.local ?? { wifi: false, addresses: [], bluetooth: null, connected: { wifi: 0, bluetooth: 0 } };
-    return { socket, joinUrls: joinUrls(location, local.addresses), bluetooth: local.bluetooth, connected: local.connected };
+    return { socket, joinUrls: joinUrls(location, local.addresses, local.key), bluetooth: local.bluetooth, connected: local.connected };
   }
 
   /** Phones joining and leaving the hub show up between roll calls. */
@@ -508,14 +511,18 @@ export class SenderConsole {
         this.set({ message: { ...m, airBytes: m.airBytes + e.bytes, startedAt: m.startedAt ?? performance.now() } });
       }
     });
-    link.events.on("synced", () => this.set({ synced: true }));
+    link.events.on("synced", () => this.set({ synced: true, blocked: false }));
     link.events.on("phone", (e) => {
       if (!this.phoneBases.has(e.address)) this.phoneBases.set(e.address, { base: "", acked: 0, resynced: false });
       this.refreshPhones();
       this.resync(e.address);
     });
     link.events.on("unanswered", () => this.refreshPhones());
-    link.events.on("blocked", () => this.set({ blocked: true, error: "Receiver has a different Cicada version" }));
+    link.events.on("blocked", (e) =>
+      e.room
+        ? this.set({ blocked: true, error: "Receiver has a different Cicada version" })
+        : this.set({ error: `Phone ${e.peer} has a different Cicada version and is left out; the other phones carry on` }),
+    );
     link.events.on("statementSending", (e) => {
       if (this.gate && this.snap.loseArmed === e.name) {
         this.gate.dark = true;
@@ -701,7 +708,7 @@ export class SenderConsole {
         method: "POST",
         headers: { "content-type": "application/json" },
         // Namespaced by this console: the server's call cache is shared by every console using it.
-        body: JSON.stringify({ name, args, callKey: `${this.sessionId}|${key}` }),
+        body: JSON.stringify({ name, args, callKey: `${this.sessionId}|${key}`, sessionId: this.sessionId }),
       });
       const r = (await res.json()) as { ok: true; data: unknown } | { ok: false; error: { message: string } };
       // Trimmed before it goes on the air: five rows, one decimal, declared fields (SPEC §13).
@@ -734,7 +741,9 @@ export class SenderConsole {
       const res = await fetch(`${this.api}/api/turn`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ...this.conversation(to), ...body }),
+        // The program the phone holds goes along: the server writes a patch against it (or a full
+        // screen when it is empty), so both sides always agree on the mode and the context.
+        body: JSON.stringify({ ...this.conversation(to), program: base, ...body }),
         signal: abort.signal,
       });
       if (!res.ok) throw new Error(`server answered ${res.status}: ${(await res.text()).slice(0, 300)}`);
@@ -751,7 +760,7 @@ export class SenderConsole {
                 this.set({ message: stats, chips: [] });
                 return m;
               },
-              fix: (statement, errors) => this.fix(statement, errors, to, abort.signal),
+              fix: (statement, errors) => this.fix(statement, errors, to, abort.signal, base),
               events: {
                 queued: (s, fixed) => {
                   rec.byName.set(s.name, s.text);
@@ -773,7 +782,8 @@ export class SenderConsole {
           pipeline.push((JSON.parse(ev.data) as { text: string }).text);
         } else if (ev.event === "done") {
           done = true;
-          const d = JSON.parse(ev.data) as { mode: string; ms: number; tokensOut: number | null; replayed?: { reason: string } };
+          const d = JSON.parse(ev.data) as { mode: string; ms: number; tokensOut: number | null; replayed?: { reason: string }; truncated?: boolean };
+          if (d.truncated) this.set({ error: "The model ran out of tokens: the last statements it meant to write are missing." });
           const result = pipeline ? await pipeline.end() : { msgId: null, sent: [], dropped: [] };
           const m = this.snap.message;
           this.turn(
@@ -811,11 +821,11 @@ export class SenderConsole {
     else this.set({ chips: [...this.snap.chips, { key, name, state, seq: null, ...(note ? { note } : {}) }] });
   }
 
-  private async fix(statement: string, errors: StatementError[], to: number, signal: AbortSignal): Promise<string> {
+  private async fix(statement: string, errors: StatementError[], to: number, signal: AbortSignal, program: string): Promise<string> {
     const res = await fetch(`${this.api}/api/fix`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ sessionId: this.conversation(to).sessionId, statement, errors }),
+      body: JSON.stringify({ sessionId: this.conversation(to).sessionId, statement, errors, program }),
       signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
     });
     if (!res.ok) return "";

@@ -22,14 +22,35 @@ export interface Session {
 
 /** Turns of history sent to the model: enough for follow-ups, small enough for a fast prompt. */
 export const HISTORY_TURNS = 6;
+/** Conversations kept in memory; past this, the least recently used idle ones are forgotten. */
+export const MAX_SESSIONS = 1000;
 
 export class Sessions {
   private map = new Map<string, Session>();
+  constructor(private readonly max = MAX_SESSIONS) {}
 
   get(id: string): Session {
     let s = this.map.get(id);
-    if (!s) this.map.set(id, (s = { history: [], program: "", busy: false, parent: null, forks: new Set() }));
+    if (s) {
+      // Most recently used last, so the oldest is first in line to be forgotten.
+      this.map.delete(id);
+      this.map.set(id, s);
+      return s;
+    }
+    this.map.set(id, (s = { history: [], program: "", busy: false, parent: null, forks: new Set() }));
+    this.evict();
     return s;
+  }
+
+  get size(): number {
+    return this.map.size;
+  }
+
+  private evict(): void {
+    for (const [id, s] of this.map) {
+      if (this.map.size <= this.max) return;
+      if (!s.busy) this.reset(id);
+    }
   }
 
   /**
@@ -43,6 +64,7 @@ export class Sessions {
     const s: Session = { history: [...room.history], program: room.program, busy: false, parent: from, forks: new Set() };
     this.map.set(id, s);
     room.forks.add(id);
+    this.evict();
     return s;
   }
 

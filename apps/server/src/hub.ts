@@ -7,6 +7,7 @@
 // Not on Vercel: a serverless function cannot hold sockets. /api/health says whether a hub is
 // here, so the console can say why Wi-Fi is unavailable.
 
+import { randomBytes } from "node:crypto";
 import type { IncomingMessage, Server } from "node:http";
 import type { Http2SecureServer, Http2Server } from "node:http2";
 import { networkInterfaces } from "node:os";
@@ -22,6 +23,11 @@ export interface HubOptions {
   pingMs?: number;
   /** Frames one connection may send per second before its extra frames are dropped. */
   maxFramesPerSecond?: number;
+  /**
+   * The phones' join key: a phone's socket must carry it (?key=), so a stranger on the same
+   * Wi-Fi cannot join or speak to the phones. Random per run when not given.
+   */
+  key?: string;
   log?: (line: string) => void;
 }
 
@@ -51,6 +57,8 @@ interface Room {
 }
 
 export interface Hub {
+  /** The phones' join key: the console puts it in the join link (it reads it from /api/health). */
+  readonly key: string;
   stats(): HubStats;
   /**
    * Joins a peer that lives in this process, such as the Bluetooth bridge's phones: `deliver`
@@ -63,12 +71,48 @@ export interface Hub {
 const PATH = "/api/link";
 const ROOM_RE = /^[A-Za-z0-9_-]{1,32}$/;
 
+const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+
+/**
+ * The address of whoever opened the connection. The server listens on 127.0.0.1 only, so a
+ * remote client always comes through the console's dev proxy, which appends its own entry to
+ * X-Forwarded-For: the last entry is the one to trust, never the first.
+ */
+export function remoteAddress(headers: { get(name: string): string | null | undefined }, socketAddress: string | undefined): string {
+  const xff = headers.get("x-forwarded-for");
+  const last = xff?.split(",").at(-1)?.trim();
+  return last || socketAddress || "";
+}
+
+/** True for the laptop itself: loopback, or one of its own LAN addresses. */
+export function isThisMachine(address: string, own: readonly string[] = lanAddresses()): boolean {
+  const a = address.replace(/^::ffff:/, "");
+  return LOOPBACK.has(address) || LOOPBACK.has(a) || own.includes(a);
+}
+
+/** A browser page's Origin must name the host it connected to: no other site's page gets in. */
+function sameOrigin(req: IncomingMessage): boolean {
+  const origin = req.headers.origin;
+  if (!origin) return true; // not a browser page (a test, a native client): the key or address decides
+  try {
+    return new URL(origin).host === req.headers.host;
+  } catch {
+    return false;
+  }
+}
+
+function refuse(socket: Duplex, status: string): void {
+  socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`);
+  socket.destroy();
+}
+
 /** Accepts WebSocket upgrades on /api/link of an existing HTTP server. */
 export function attachHub(server: Server | Http2Server | Http2SecureServer, opts: HubOptions = {}): Hub {
   const maxFrame = opts.maxFrameBytes ?? 256;
   const maxPhones = opts.maxPhones ?? 64;
   const maxRate = opts.maxFramesPerSecond ?? 200;
   const log = opts.log ?? (() => {});
+  const key = opts.key ?? randomBytes(8).toString("hex");
   const wss = new WebSocketServer({ noServer: true, maxPayload: maxFrame, perMessageDeflate: false });
   const rooms = new Map<string, Room>();
   let relayed = 0;
@@ -76,23 +120,31 @@ export function attachHub(server: Server | Http2Server | Http2SecureServer, opts
 
   const onUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     const url = new URL(req.url ?? "/", "http://hub");
-    if (url.pathname !== PATH) return; // another upgrade (Vite's HMR, say): not ours
+    // Nothing else on this server takes upgrades: anything but /api/link is closed, not left open.
+    if (url.pathname !== PATH) return refuse(socket, "404 Not Found");
     const role = url.searchParams.get("role");
     const roomName = url.searchParams.get("room") ?? "cicada";
-    if ((role !== "laptop" && role !== "phone") || !ROOM_RE.test(roomName)) {
-      socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
-      return;
-    }
-    if (role === "phone" && (rooms.get(roomName)?.phones.size ?? 0) >= maxPhones) {
-      socket.end("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
-      return;
-    }
+    if ((role !== "laptop" && role !== "phone") || !ROOM_RE.test(roomName)) return refuse(socket, "400 Bad Request");
+    if (!sameOrigin(req)) return refuse(socket, "403 Forbidden");
+    const from = remoteAddress({ get: (n) => req.headers[n] as string | undefined }, req.socket.remoteAddress);
+    // The laptop's side only from the laptop itself; a phone only with the join key.
+    if (role === "laptop" && !isThisMachine(from)) return refuse(socket, "403 Forbidden");
+    if (role === "phone" && url.searchParams.get("key") !== key && !isThisMachine(from)) return refuse(socket, "403 Forbidden");
+    if (role === "phone" && (rooms.get(roomName)?.phones.size ?? 0) >= maxPhones) return refuse(socket, "503 Service Unavailable");
     wss.handleUpgrade(req, socket, head, (ws) => join(ws, role, roomName));
   };
 
   const add = (peer: Peer, roomName: string) => {
     const room = rooms.get(roomName) ?? { laptops: new Set<Peer>(), phones: new Set<Peer>() };
     rooms.set(roomName, room);
+    // One console per room: a reloaded console replaces the old one rather than both speaking.
+    if (peer.role === "laptop" && peer.ws) {
+      for (const old of room.laptops) {
+        if (!old.ws) continue;
+        room.laptops.delete(old);
+        old.ws.close(4000, "replaced by a newer console");
+      }
+    }
     (peer.role === "laptop" ? room.laptops : room.phones).add(peer);
     log(`hub: ${peer.role} joined room ${roomName} (${room.laptops.size} laptop, ${room.phones.size} phones)`);
     return room;
@@ -166,6 +218,7 @@ export function attachHub(server: Server | Http2Server | Http2SecureServer, opts
   ping.unref?.();
 
   return {
+    key,
     stats: () => {
       let laptops = 0;
       let phones = 0;

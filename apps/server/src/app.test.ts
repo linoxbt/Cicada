@@ -48,7 +48,10 @@ describe("/api/turn", () => {
     expect(second.at(-1)).toMatchObject({ event: "done", data: { mode: "patch", program: 'hdr = CardHeader("Ward 5")' } });
     expect(sessions.get("s1").program).toContain('CardHeader("Ward 5")');
     expect(sessions.get("s1").program).toContain("root = Stack");
-    expect(m.requests[1]!.messages.at(-1)!.content).toBe('User clicked: "Registered household". Form: {"nd":"food"}. Context: null.');
+    // Patch turns carry the program the phone holds, then the user's words.
+    const last = m.requests[1]!.messages.at(-1)!.content;
+    expect(last.startsWith("Current program on the phone:\nroot =")).toBe(true);
+    expect(last).toContain('\n\nUser turn:\nUser clicked: "Registered household".\n<phone-data>\n{"form":{"nd":"food"},"context":null}\n</phone-data>\n');
     expect(m.requests[1]!.maxTokens).toBe(300);
     expect(m.requests[1]!.messages).toHaveLength(3); // the first turn is in the history
   });
@@ -196,5 +199,77 @@ describe("/api/health and /api/reset", () => {
     expect(store.all).toHaveLength(0);
     // The same call key after a restart is a new call, and the counter starts over.
     expect(await (await register("1:1:0")).json()).toMatchObject({ ok: true, data: { id: "H-0042" } });
+  });
+});
+
+describe("hardening", () => {
+  const replayApp = (extra: Partial<Parameters<typeof createApp>[0]> = {}) =>
+    createApp({ streamer: new Replay({ chunkMs: 0 }).streamer(), model: "replay", replay: true, link: LINK, log: () => {}, ...extra }).app;
+
+  it("refuses a POST that is not JSON (no cross-site form or text/plain request gets through)", async () => {
+    const app = replayApp();
+    const res = await app.request("/api/reset", { method: "POST", headers: { "content-type": "text/plain" }, body: JSON.stringify({ sessionId: "s", demoData: true }) });
+    expect(res.status).toBe(415);
+  });
+
+  it("refuses a body over 64 KB", async () => {
+    const res = await post(replayApp(), "/api/turn", { sessionId: "s", user: { text: "x".repeat(70_000) } });
+    expect(res.status).toBe(413);
+  });
+
+  it("limits requests per client address", async () => {
+    const app = replayApp({ rateLimits: { reset: 2 } });
+    const reset = (ip: string) => app.request("/api/reset", { method: "POST", headers: { "content-type": "application/json", "x-real-ip": ip }, body: JSON.stringify({ sessionId: "s" }) });
+    expect((await reset("1.1.1.1")).status).toBe(200);
+    expect((await reset("1.1.1.1")).status).toBe(200);
+    expect((await reset("1.1.1.1")).status).toBe(429);
+    expect((await reset("2.2.2.2")).status).toBe(200);
+  });
+
+  it("hosted: each console has its own records, and one's Reset does not touch another's", async () => {
+    const app = replayApp({ hosted: true });
+    const register = (sessionId: string, key: string) =>
+      Promise.resolve(post(app, "/api/tool", { name: "register_household", args: { name: "Amina Bello", size: "5", need: "water" }, callKey: key, sessionId })).then((r) => r.json() as Promise<{ data: { id: string } }>);
+    expect((await register("a", "1:1:1:0")).data.id).toBe("H-0042");
+    expect((await register("b", "1:1:1:0")).data.id).toBe("H-0042"); // same key, other console: its own call
+    expect((await register("a", "1:1:2:0")).data.id).toBe("H-0043");
+    await post(app, "/api/reset", { sessionId: "a", demoData: true });
+    expect((await register("a", "1:1:3:0")).data.id).toBe("H-0042");
+    expect((await register("b", "1:1:2:0")).data.id).toBe("H-0043");
+  });
+
+  it("hosted: an upstream error's text stays in the log", async () => {
+    const lines: string[] = [];
+    const { app } = createApp({
+      streamer: async function* () {
+        throw new (await import("./model")).ModelError("model_error", "401 secret-ish upstream body", 401);
+      },
+      model: "m",
+      replay: false,
+      link: LINK,
+      hosted: true,
+      log: (l) => lines.push(l),
+    });
+    const events = await sse(await post(app, "/api/turn", { sessionId: "s", user: { text: "hi" } }));
+    expect(events.at(-1)).toEqual({ event: "error", data: { code: "model_error", message: "the model call failed" } });
+    expect(lines.join("\n")).toContain("secret-ish upstream body");
+  });
+
+  it("an empty answer is an error, not a finished turn", async () => {
+    const { app } = createApp({ streamer: fakeModel(() => "Sorry, I cannot help.").streamer, model: "m", replay: false, link: LINK, log: () => {} });
+    const events = await sse(await post(app, "/api/turn", { sessionId: "s", user: { text: "hi" } }));
+    expect(events.at(-1)!.event).toBe("error");
+  });
+
+  it("takes the console's program as the phone's: mode and context follow it", async () => {
+    const m = fakeModel((req) => (req.mode === "full" ? 'root = Stack([h])\nh = CardHeader("A")' : 'h = CardHeader("B")'));
+    const { app } = createApp({ streamer: m.streamer, model: "m", replay: false, link: LINK, log: () => {} });
+    await sse(await post(app, "/api/turn", { sessionId: "s", user: { text: "first" } }));
+    // The console says the phone holds nothing (it reset): the server must write a full program.
+    await sse(await post(app, "/api/turn", { sessionId: "s", program: "", user: { text: "again" } }));
+    expect(m.requests[1]!.mode).toBe("full");
+    await sse(await post(app, "/api/turn", { sessionId: "s", program: 'root = Stack([h])\nh = CardHeader("Z")', user: { text: "edit" } }));
+    expect(m.requests[2]!.mode).toBe("patch");
+    expect(m.requests[2]!.messages.at(-1)!.content).toContain('CardHeader("Z")');
   });
 });

@@ -18,6 +18,8 @@ export interface BootOptions {
    * every such turn as replay.
    */
   replayWhenNoModel?: boolean;
+  /** A public deployment: per-console records and no upstream error text (see AppDeps.hosted). */
+  hosted?: boolean;
   /** A18: the Wi-Fi hub and Bluetooth state, when this process runs them (main.ts). */
   local?: AppDeps["local"];
 }
@@ -54,6 +56,6 @@ export function boot(env: NodeJS.ProcessEnv, opts: BootOptions = {}): Booted {
 
   // Invalid CICADA_* values stop the server: the phone would run other settings and hear nothing.
   const link: LinkConfig = audioConfigFrom(env);
-  const { app } = createApp({ streamer, model, replay, link, ...(fallback ? { fallback } : {}), ...(env.CICADA_SENDER_ORIGIN ? { senderOrigin: env.CICADA_SENDER_ORIGIN } : {}), ...(opts.local ? { local: opts.local } : {}) });
+  const { app } = createApp({ streamer, model, replay, link, ...(fallback ? { fallback } : {}), ...(env.CICADA_SENDER_ORIGIN ? { senderOrigin: env.CICADA_SENDER_ORIGIN } : {}), ...(opts.local ? { local: opts.local } : {}), ...(opts.hosted ? { hosted: true } : {}) });
   return { app, model, replay };
 }

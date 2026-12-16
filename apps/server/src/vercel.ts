@@ -9,6 +9,6 @@ import { getRequestListener } from "@hono/node-server";
 import { boot } from "./boot";
 
 // The build copies corpus/replay next to the bundle.
-const { app } = boot(process.env, { replayDir: new URL("./replay/", import.meta.url), replayWhenNoModel: true });
+const { app } = boot(process.env, { replayDir: new URL("./replay/", import.meta.url), replayWhenNoModel: true, hosted: true });
 
 export default getRequestListener(app.fetch);

@@ -24,6 +24,9 @@ export interface ReplayOptions {
   dir?: URL;
 }
 
+/** Must match patchContext() in turn.ts. */
+export const USER_TURN_MARKER = "\n\nUser turn:\n";
+
 export class Replay {
   readonly manifest: ReplayManifest;
   private texts = new Map<string, string>();
@@ -49,7 +52,10 @@ export class Replay {
   streamer(): ChatStreamer {
     const self = this;
     return async function* (req: ChatRequest, signal: AbortSignal): AsyncIterable<ChatChunk> {
-      const last = req.messages.at(-1)?.content ?? "";
+      // Patch turns carry the phone's program before the user's words; match on the words only.
+      const content = req.messages.at(-1)?.content ?? "";
+      const marker = content.lastIndexOf(USER_TURN_MARKER);
+      const last = marker >= 0 ? content.slice(marker + USER_TURN_MARKER.length) : content;
       const mode = req.mode === "patch" ? "patch" : "full";
       const text = self.texts.get(self.pick(mode, last).file)!;
       let out = 0;
