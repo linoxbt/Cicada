@@ -1,5 +1,5 @@
 {
-  "date": "2026-12-12",
+  "date": "2026-12-16",
   "config": {
     "protocol": "AUDIBLE_FAST",
     "dss": true,
@@ -14,23 +14,23 @@
       "exact": true,
       "failedAt": null,
       "steps": {
-        "firstScreen": 58.74733333333334,
-        "register": 5.8666666666666645,
-        "action": 5.12,
-        "clinics": 16.149333333333328,
-        "query": 5.397333333333343,
-        "children": 23.97866666666666
+        "firstScreen": 68.198,
+        "register": 6.016,
+        "action": 5.248,
+        "clinics": 16.32,
+        "query": 5.525333333333343,
+        "children": 24.447999999999986
       },
-      "totalS": 115.25933333333333,
+      "totalS": 125.75533333333333,
       "registrations": 1,
       "toolRuns": 2,
       "coveredLost": true,
       "childrenNackRounds": 1,
       "nackRounds": 1,
-      "laptopBytes": 944,
-      "phoneBytes": 105,
+      "laptopBytes": 1055,
+      "phoneBytes": 117,
       "clinicRows": 1,
-      "simulatedS": 117.26933333333332
+      "simulatedS": 127.76533333333333
     },
     {
       "scenarioId": "1m-quiet",
@@ -39,23 +39,23 @@
       "exact": true,
       "failedAt": null,
       "steps": {
-        "firstScreen": 58.79,
-        "register": 5.866666666666672,
-        "action": 5.290666666666672,
-        "clinics": 15.978666666666657,
-        "query": 5.546666666666657,
-        "children": 23.978666666666673
+        "firstScreen": 68.28333333333335,
+        "register": 5.994666666666657,
+        "action": 5.482666666666671,
+        "clinics": 16.234666666666673,
+        "query": 5.44,
+        "children": 24.490666666666655
       },
-      "totalS": 115.45133333333332,
+      "totalS": 125.926,
       "registrations": 1,
       "toolRuns": 2,
       "coveredLost": true,
       "childrenNackRounds": 1,
       "nackRounds": 1,
-      "laptopBytes": 944,
-      "phoneBytes": 105,
+      "laptopBytes": 1055,
+      "phoneBytes": 117,
       "clinicRows": 1,
-      "simulatedS": 117.46133333333333
+      "simulatedS": 127.936
     },
     {
       "scenarioId": "1m-quiet",
@@ -64,23 +64,23 @@
       "exact": true,
       "failedAt": null,
       "steps": {
-        "firstScreen": 84.902,
-        "register": 20.096,
-        "action": 5.312,
-        "clinics": 33.088,
-        "query": 14.08,
-        "children": 33.6
+        "firstScreen": 82.81133333333332,
+        "register": 6.016,
+        "action": 5.525333333333343,
+        "clinics": 34.02666666666666,
+        "query": 14.080000000000014,
+        "children": 58.624
       },
-      "totalS": 191.078,
+      "totalS": 201.08333333333334,
       "registrations": 1,
       "toolRuns": 2,
       "coveredLost": true,
-      "childrenNackRounds": 1,
+      "childrenNackRounds": 2,
       "nackRounds": 4,
-      "laptopBytes": 1176,
-      "phoneBytes": 286,
+      "laptopBytes": 1264,
+      "phoneBytes": 195,
       "clinicRows": 1,
-      "simulatedS": 193.088
+      "simulatedS": 203.09333333333333
     },
     {
       "scenarioId": "1m-quiet",
@@ -89,23 +89,23 @@
       "exact": true,
       "failedAt": null,
       "steps": {
-        "firstScreen": 58.51266666666666,
-        "register": 19.989333333333335,
-        "action": 5.354666666666657,
-        "clinics": 16.277333333333342,
-        "query": 5.525333333333329,
-        "children": 23.872000000000014
+        "firstScreen": 67.942,
+        "register": 6.101333333333328,
+        "action": 5.333333333333343,
+        "clinics": 16.575999999999986,
+        "query": 5.504000000000015,
+        "children": 24.533333333333328
       },
-      "totalS": 129.53133333333335,
+      "totalS": 125.99,
       "registrations": 1,
       "toolRuns": 2,
       "coveredLost": true,
       "childrenNackRounds": 1,
       "nackRounds": 1,
-      "laptopBytes": 991,
-      "phoneBytes": 212,
+      "laptopBytes": 1055,
+      "phoneBytes": 117,
       "clinicRows": 1,
-      "simulatedS": 131.54133333333334
+      "simulatedS": 128
     },
     {
       "scenarioId": "1m-quiet",
@@ -114,23 +114,23 @@
       "exact": true,
       "failedAt": null,
       "steps": {
-        "firstScreen": 58.278,
-        "register": 5.909333333333328,
-        "action": 5.013333333333343,
-        "clinics": 16.512,
-        "query": 5.504,
-        "children": 24.36266666666666
+        "firstScreen": 67.77133333333335,
+        "register": 5.994666666666657,
+        "action": 5.141333333333328,
+        "clinics": 16.81066666666667,
+        "query": 14.144,
+        "children": 24.832
       },
-      "totalS": 115.57933333333332,
+      "totalS": 134.694,
       "registrations": 1,
       "toolRuns": 2,
       "coveredLost": true,
       "childrenNackRounds": 1,
       "nackRounds": 1,
-      "laptopBytes": 944,
-      "phoneBytes": 105,
+      "laptopBytes": 1055,
+      "phoneBytes": 165,
       "clinicRows": 1,
-      "simulatedS": 117.58933333333333
+      "simulatedS": 136.704
     },
     {
       "scenarioId": "1m-quiet",
@@ -139,23 +139,23 @@
       "exact": true,
       "failedAt": null,
       "steps": {
-        "firstScreen": 66.36333333333333,
-        "register": 5.888000000000014,
-        "action": 5.2053333333333285,
-        "clinics": 16.277333333333328,
-        "query": 14.037333333333343,
-        "children": 24.426666666666655
+        "firstScreen": 67.89933333333335,
+        "register": 6.058666666666657,
+        "action": 5.418666666666671,
+        "clinics": 16.469333333333328,
+        "query": 5.504,
+        "children": 24.725333333333328
       },
-      "totalS": 132.198,
+      "totalS": 126.07533333333333,
       "registrations": 1,
       "toolRuns": 2,
       "coveredLost": true,
       "childrenNackRounds": 1,
-      "nackRounds": 2,
-      "laptopBytes": 972,
-      "phoneBytes": 160,
+      "nackRounds": 1,
+      "laptopBytes": 1055,
+      "phoneBytes": 117,
       "clinicRows": 1,
-      "simulatedS": 134.208
+      "simulatedS": 128.08533333333332
     },
     {
       "scenarioId": "1m-quiet",
@@ -164,23 +164,23 @@
       "exact": true,
       "failedAt": null,
       "steps": {
-        "firstScreen": 58.57666666666666,
-        "register": 5.909333333333335,
-        "action": 5.290666666666657,
-        "clinics": 16.490666666666673,
-        "query": 5.546666666666671,
-        "children": 24.256
+        "firstScreen": 68.11266666666666,
+        "register": 5.973333333333343,
+        "action": 5.461333333333329,
+        "clinics": 16.789333333333328,
+        "query": 5.482666666666686,
+        "children": 28.09599999999997
       },
-      "totalS": 116.07,
+      "totalS": 129.9153333333333,
       "registrations": 1,
       "toolRuns": 2,
       "coveredLost": true,
       "childrenNackRounds": 1,
       "nackRounds": 1,
-      "laptopBytes": 944,
-      "phoneBytes": 105,
+      "laptopBytes": 1055,
+      "phoneBytes": 117,
       "clinicRows": 1,
-      "simulatedS": 118.08
+      "simulatedS": 131.92533333333333
     },
     {
       "scenarioId": "1m-quiet",
@@ -189,23 +189,23 @@
       "exact": true,
       "failedAt": null,
       "steps": {
-        "firstScreen": 58.534,
-        "register": 5.845333333333343,
-        "action": 5.141333333333314,
-        "clinics": 16.320000000000014,
-        "query": 5.461333333333329,
-        "children": 24.064
+        "firstScreen": 67.96333333333332,
+        "register": 6.101333333333343,
+        "action": 5.162666666666672,
+        "clinics": 16.533333333333328,
+        "query": 5.568,
+        "children": 24.533333333333328
       },
-      "totalS": 115.366,
+      "totalS": 125.862,
       "registrations": 1,
       "toolRuns": 2,
       "coveredLost": true,
       "childrenNackRounds": 1,
       "nackRounds": 1,
-      "laptopBytes": 944,
-      "phoneBytes": 105,
+      "laptopBytes": 1055,
+      "phoneBytes": 117,
       "clinicRows": 1,
-      "simulatedS": 117.376
+      "simulatedS": 127.872
     },
     {
       "scenarioId": "1m-talk",
@@ -214,23 +214,23 @@
       "exact": true,
       "failedAt": null,
       "steps": {
-        "firstScreen": 58.534,
-        "register": 5.845333333333343,
-        "action": 5.119999999999985,
-        "clinics": 16.042666666666673,
-        "query": 5.461333333333329,
-        "children": 41.19466666666667
+        "firstScreen": 67.98466666666666,
+        "register": 5.994666666666672,
+        "action": 5.248000000000014,
+        "clinics": 16.341333333333314,
+        "query": 5.461333333333343,
+        "children": 35.49866666666666
       },
-      "totalS": 132.198,
+      "totalS": 136.52866666666665,
       "registrations": 1,
       "toolRuns": 2,
       "coveredLost": true,
       "childrenNackRounds": 1,
       "nackRounds": 1,
-      "laptopBytes": 980,
-      "phoneBytes": 112,
+      "laptopBytes": 1069,
+      "phoneBytes": 117,
       "clinicRows": 1,
-      "simulatedS": 134.208
+      "simulatedS": 138.53866666666664
     },
     {
       "scenarioId": "1m-talk",
@@ -239,23 +239,23 @@
       "exact": true,
       "failedAt": null,
       "steps": {
-        "firstScreen": 67.238,
-        "register": 19.94666666666666,
-        "action": 5.312,
-        "clinics": 16.042666666666687,
-        "query": 14.10133333333333,
-        "children": 48.063999999999986
+        "firstScreen": 68.11266666666666,
+        "register": 5.930666666666672,
+        "action": 5.418666666666671,
+        "clinics": 16.746666666666655,
+        "query": 5.44,
+        "children": 52.30933333333334
       },
-      "totalS": 170.70466666666667,
+      "totalS": 153.958,
       "registrations": 1,
       "toolRuns": 2,
       "coveredLost": true,
       "childrenNackRounds": 1,
-      "nackRounds": 2,
-      "laptopBytes": 1125,
-      "phoneBytes": 274,
+      "nackRounds": 1,
+      "laptopBytes": 1219,
+      "phoneBytes": 125,
       "clinicRows": 1,
-      "simulatedS": 172.71466666666666
+      "simulatedS": 155.968
     },
     {
       "scenarioId": "1m-talk",
@@ -264,23 +264,23 @@
       "exact": true,
       "failedAt": null,
       "steps": {
-        "firstScreen": 58.68333333333334,
-        "register": 6.015999999999993,
-        "action": 5.184,
-        "clinics": 16.192000000000014,
-        "query": 5.525333333333314,
-        "children": 41.088
+        "firstScreen": 68.198,
+        "register": 6.378666666666671,
+        "action": 5.525333333333329,
+        "clinics": 16.384,
+        "query": 5.461333333333343,
+        "children": 35.47733333333331
       },
-      "totalS": 132.68866666666665,
+      "totalS": 137.42466666666667,
       "registrations": 1,
       "toolRuns": 2,
       "coveredLost": true,
       "childrenNackRounds": 1,
       "nackRounds": 1,
-      "laptopBytes": 980,
-      "phoneBytes": 112,
+      "laptopBytes": 1069,
+      "phoneBytes": 117,
       "clinicRows": 1,
-      "simulatedS": 134.69866666666667
+      "simulatedS": 139.43466666666666
     }
   ]
 }

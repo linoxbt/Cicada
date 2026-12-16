@@ -576,7 +576,7 @@ Found while building the spike, Dec 11–12, in Node and headless Chromium:
 | Both HUDs against `docs/bench-bytes.json` (M10), and a reload that keeps screen, form and session | `pnpm test:e2e` | 8 passed (with the spike, Gate B and phone-sound tests) |
 | Byte report: demo screens and corpus, four measures (§10) | `pnpm bench` | writes `docs/bench-bytes.md` and `.json` |
 | Unit and property tests, all packages (Dec 12, end of Phase 6): adds the phone's tool cache and 2 s debounce, result trimming, demo-data reset, both encodings and the fragment reset (A16), a room that loses one exact sound every time, and a NACK heard twice or arriving after the ACK | `pnpm test` | 379 passed |
-| Gate D, simulated: the whole demo as sound, 8 trials at 1 m quiet and 3 with people talking (§11) | `pnpm gate:d` | passed, 8 of 8; about 1.5 min on 4 cores |
+| Gate D, simulated: the whole demo as sound, 8 trials at 1 m quiet and 3 with people talking (§11) | `pnpm gate:d` | passed, 8 of 8 (Dec 16, after A19); about 1 min on 4 cores |
 | Gate C re-run with A16 (§9) | `pnpm gate:c` | passed; worst recovery times shorter |
 | Integration tests 2 and 3, Gate D in the browser, and the phone app loading offline, with the spike, Gate B, reload and phone-sound tests | `pnpm test:e2e` | 11 passed (13 min) |
 
@@ -614,22 +614,23 @@ Not run yet.
 
 | Loss | Fully recovered | first screen | clinics patch | children patch | Rendered twice | Errors |
 |---|---|---|---|---|---|---|
-| 0% | 100.0% (200/200) | 57.1 / 66.2 | 12.3 / 13.1 | 10.8 / 11.6 | 0 | 0 |
-| 10% | 100.0% (200/200) | 74.4 / 146.5 | 12.3 / 40.2 | 10.8 / 27.6 | 0 | 0 |
-| 30% | 99.5% (199/200) | 125.8 / 251.2 | 36.6 / 76.8 | 26.3 / 55.9 | 0 | 0 |
-| 50% | 67.5% (135/200) | 200.4 / 364.0 | 59.9 / 123.0 | 53.2 / 96.9 | 0 | 0 |
+| 0% | 100.0% (200/200) | 67.2 / 77.9 | 12.6 / 13.3 | 11.1 / 11.8 | 0 | 0 |
+| 10% | 100.0% (200/200) | 85.4 / 115.0 | 12.6 / 31.1 | 11.1 / 29.9 | 0 | 0 |
+| 30% | 99.5% (199/200) | 128.4 / 183.8 | 30.5 / 70.1 | 27.2 / 61.3 | 0 | 0 |
+| 50% | 63.0% (126/200) | 193.3 / 259.5 | 55.2 / 121.0 | 51.7 / 109.3 | 0 | 0 |
 
 Answered NACK rounds per message (600 messages per loss rate):
 
 | Loss | 0 rounds | 1 | 2 | 3 | Completed with gaps |
 |---|---|---|---|---|---|
-| 0% | 583 | 17 | 0 | 0 | 0 |
-| 10% | 329 | 239 | 32 | 0 | 0 |
-| 30% | 135 | 240 | 188 | 37 | 1 |
-| 50% | 53 | 171 | 237 | 126 | 73 |
+| 0% | 584 | 16 | 0 | 0 | 0 |
+| 10% | 315 | 259 | 25 | 1 | 0 |
+| 30% | 123 | 244 | 209 | 24 | 1 |
+| 50% | 65 | 195 | 202 | 136 | 89 |
 
 - **M7 passes:** 99.5% full recovery at 30% loss against the 95% bar. The fast-check property tests (`packages/link/src/link.property.test.ts`) assert the same bars on random seeds: 100% at 0% and 10%, at least 95% at 30%; at 50% they only check that nothing renders twice or errors.
-- The 17 rounds at 0% loss come from reordering alone: a statement delayed by up to 3 s can still be in flight when the receiver decides.
+- Re-run Dec 16 under protocol v2 (6-byte header, HELLO repeats until confirmed, A19's padded END). The first screen got about 10 s slower than in v1 at 0% loss: one more header byte per frame and four more HELLOs before the phone confirms.
+- The 16 rounds at 0% loss come from reordering alone: a statement delayed by up to 3 s can still be in flight when the receiver decides.
 - "Rendered twice" counts statements the receiver applied more than once: always 0, at every loss rate, despite duplication.
 - The first version counted every NACK as a round and resent each missing statement once. It recovered fully in only 23% of 30%-loss runs, because lost NACKs and lost resends used up the three rounds. The policy in [PROTOCOL.md](PROTOCOL.md#link-engines-and-recovery-a13) (A13) is what these tables measure.
 
@@ -637,16 +638,16 @@ Answered NACK rounds per message (600 messages per loss rate):
 
 The spec's reference first screen (`corpus/replay/first-screen.oui`, the program the replay server sends) is larger than the estimate in SPEC §1 and A1:
 
-| | SPEC §1 estimate | Measured (Dec 12) |
+| | SPEC §1 estimate | Measured (Dec 16, protocol v2) |
 |---|---|---|
 | Statements | 9 | 14 |
 | OpenUI, minified | – | 873 B |
 | Codec A | 143 B | 516 B |
-| On air: 14 statement frames (header and CRC included) | about 200 B | 600 B |
-| On air with HELLO and END | – | 629 B |
-| Time on AUDIBLE_FAST, no loss | about 22 s | 57.1 s median (bench); 58.7 s in the console's HUD |
+| On air: 14 statement frames (6-byte header and CRC included) | about 200 B | 614 B |
+| On air with HELLO and END | – | 723 B (5 HELLOs: the laptop repeats it until the phone confirms, A17) |
+| Time on AUDIBLE_FAST, no loss | about 22 s | 67.2 s median (bench); 64.6 s in the simulated room (Gate C) |
 
-Part of the gap is fixed cost: 16 transmissions (HELLO, 14 statements, END) × (0.94 s + 0.15 s gap) is about 17.4 s before any payload byte. The codec A ratio here (59%) is if anything optimistic, because this program is in the stand-in corpus the dictionary was built from. The clinics and children patches (95 B and 71 B on air, 12.3 s and 10.8 s) are well inside any budget. The response follows the SPEC §19 risk table; the decision is in PHASES, Phase 5.
+Part of the gap is fixed cost: 20 transmissions (5 HELLOs, 14 statements, END) × (0.94 s + 0.15 s gap) is about 22 s before any payload byte. The codec A ratio here (59%) is if anything optimistic, because this program is in the stand-in corpus the dictionary was built from. The clinics and children patches (12.6 s and 11.1 s on the same bench) are well inside any budget. The response follows the SPEC §19 risk table; the decision is in PHASES, Phase 5.
 
 ## 8. Apps in the browser (Phase 3, Gate B)
 
@@ -665,22 +666,22 @@ The first test once missed the "Waiting for" status while sampling once a second
 
 A statement frame counts as first-pass when the phone decodes it before the laptop sends it a second time. A trial counts as complete only when the phone's screen is exactly the first screen, in statement order. Gate C passes when every 1 m quiet trial is complete and the pooled first-pass rate is at least 90%. The report is `docs/bench-sim/gate-c.md` (and `.json`).
 
-**Gate C (simulated): PASS.** At 1m-quiet, 10 of 10 trials delivered the full first screen exactly; 99.3% of statement frames passed first time (bar: 90.0%; worst trial 92.9%).
+**Gate C (simulated): PASS.** At 1m-quiet, 10 of 10 trials delivered the full first screen exactly; 100.0% of statement frames passed first time (bar: 90.0%; worst trial 100.0%).
 
-**Mic covered (Phase 5 exit, simulated):** in 3 of 3 trials the covered statement was lost, and 3 of those 3 recovered it exactly through NACK, in 65.0 s median.
+**Mic covered (Phase 5 exit, simulated):** in 3 of 3 trials the covered statement was lost, and 3 of those 3 recovered it exactly through NACK, in 74.9 s median.
 
 | Condition | Room RT60 | Noise | Devices | Phone rate | Trials | First-pass frames | Worst trial | Complete | NACK rounds | Screen complete, median (max) | ACK heard, median | Phone false busy per trial |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 1m-quiet (gate) | 0.5 s | quiet (35 dB SPL) | typical laptop and phone | 48 kHz | 10 | 99.3% | 92.9% | 10/10 | 1 | 55.6 s (65.2 s) | 58.7 s | 0.0 s |
-| 0.5m-quiet | 0.5 s | quiet (35 dB SPL) | typical laptop and phone | 48 kHz | 3 | 100.0% | 100.0% | 3/3 | 0 | 55.6 s (55.7 s) | 58.7 s | 0.0 s |
-| 2m-quiet | 0.5 s | quiet (35 dB SPL) | typical laptop and phone | 48 kHz | 3 | 100.0% | 100.0% | 3/3 | 0 | 55.6 s (55.7 s) | 58.7 s | 0.0 s |
-| 1m-talk | 0.5 s | talk (55 dB SPL) | typical laptop and phone | 48 kHz | 3 | 97.6% | 92.9% | 3/3 | 1 | 55.3 s (66.3 s) | 58.6 s | 0.0 s |
-| 1m-weak | 0.5 s | quiet (35 dB SPL) | weak laptop speaker and phone mic | 48 kHz | 3 | 97.6% | 92.9% | 3/3 | 1 | 55.3 s (66.3 s) | 58.4 s | 0.0 s |
-| 1m-44k | 0.5 s | quiet (35 dB SPL) | typical laptop and phone | 44.1 kHz | 3 | 97.6% | 92.9% | 3/3 | 1 | 55.3 s (67.1 s) | 58.3 s | 0.0 s |
-| 1m-dry | 0.3 s | quiet (35 dB SPL) | typical laptop and phone | 48 kHz | 3 | 100.0% | 100.0% | 3/3 | 0 | 55.3 s (55.4 s) | 58.3 s | 0.0 s |
-| 1m-live | 0.8 s | quiet (35 dB SPL) | typical laptop and phone | 48 kHz | 3 | 11.9% | 7.1% | 0/3 | 0 | — s (— s) | — s | 0.0 s |
-| 1m-live, ULTRASOUND_NORMAL | 0.8 s | quiet (35 dB SPL) | typical laptop and phone | 48 kHz | 3 | 97.6% | 92.9% | 3/3 | 1 | 75.2 s (87.8 s) | 79.3 s | 0.0 s |
-| 1m-quiet, mic covered | 0.5 s | quiet (35 dB SPL) | typical laptop and phone | 48 kHz | 3 | 92.9% | 92.9% | 3/3 | 3 | 65.0 s (65.3 s) | 66.2 s | 0.0 s |
+| 1m-quiet (gate) | 0.5 s | quiet (35 dB SPL) | typical laptop and phone | 48 kHz | 10 | 100.0% | 100.0% | 10/10 | 0 | 64.6 s (64.8 s) | 68.1 s | 0.0 s |
+| 0.5m-quiet | 0.5 s | quiet (35 dB SPL) | typical laptop and phone | 48 kHz | 3 | 100.0% | 100.0% | 3/3 | 0 | 64.7 s (64.8 s) | 68.2 s | 0.0 s |
+| 2m-quiet | 0.5 s | quiet (35 dB SPL) | typical laptop and phone | 48 kHz | 3 | 100.0% | 100.0% | 3/3 | 0 | 64.7 s (64.8 s) | 68.1 s | 0.0 s |
+| 1m-talk | 0.5 s | talk (55 dB SPL) | typical laptop and phone | 48 kHz | 3 | 100.0% | 100.0% | 3/3 | 0 | 64.4 s (64.4 s) | 67.8 s | 0.0 s |
+| 1m-weak | 0.5 s | quiet (35 dB SPL) | weak laptop speaker and phone mic | 48 kHz | 3 | 100.0% | 100.0% | 3/3 | 0 | 64.4 s (64.4 s) | 67.8 s | 0.0 s |
+| 1m-44k | 0.5 s | quiet (35 dB SPL) | typical laptop and phone | 44.1 kHz | 3 | 97.6% | 92.9% | 3/3 | 1 | 64.5 s (84.7 s) | 68.0 s | 0.0 s |
+| 1m-dry | 0.3 s | quiet (35 dB SPL) | typical laptop and phone | 48 kHz | 3 | 100.0% | 100.0% | 3/3 | 0 | 64.4 s (64.5 s) | 67.9 s | 0.0 s |
+| 1m-live | 0.8 s | quiet (35 dB SPL) | typical laptop and phone | 48 kHz | 3 | 14.3% | 7.1% | 0/3 | 0 | — s (— s) | — s | 0.0 s |
+| 1m-live, ULTRASOUND_NORMAL | 0.8 s | quiet (35 dB SPL) | typical laptop and phone | 48 kHz | 3 | 97.6% | 92.9% | 3/3 | 1 | 87.2 s (99.7 s) | 91.7 s | 0.0 s |
+| 1m-quiet, mic covered | 0.5 s | quiet (35 dB SPL) | typical laptop and phone | 48 kHz | 3 | 92.9% | 92.9% | 3/3 | 3 | 74.9 s (75.1 s) | 76.0 s | 0.0 s |
 
 Reading the results:
 - **Every condition except the live room completes,** at 0.5 m, 1 m and 2 m, with people talking, with weak devices and with a phone at 44.1 kHz. A single lost frame costs one NACK round, about 10 s. Before A16 (Phase 6), the resend repeated the lost frame's bytes and often failed the same way, so a lost frame could cost up to a minute with people talking or a weak speaker; re-run with A16, the slowest of these trials took 67 s instead of 119 s.
@@ -693,7 +694,7 @@ Reading the results:
 
 `pnpm bench` measures every demo screen and corpus program four ways with `packages/bench`, the code both HUDs run (A15). The report is `docs/bench-bytes.md` (and `.json`):
 
-Generated by `pnpm bench` on 2026-12-12. Corpus: spec, no held-out set: these programs also trained both dictionaries, so the compressed numbers are flattered. Protocol dictionary e05b4706, C1 dictionary e3b0c442.
+Generated by `pnpm bench` on 2026-12-16. Corpus: spec, no held-out set: these programs also trained both dictionaries, so the compressed numbers are flattered. Protocol dictionary e05b4706, C1 dictionary e3b0c442.
 
 OpenUI raw and codec A count only the statements the message carries. JSON is always the whole screen after the message, because C1 JSON has no patch form. JSON deflated is the C1 JSON compressed in one piece with the C1 dictionary; the last column, for reference, uses no dictionary, so it does not depend on the corpus.
 
@@ -724,29 +725,29 @@ Reading the results:
 
 | Condition | Noise | Trials | Pass | Demo on air, median (max) | Households | Tool runs | NACK rounds, median | Laptop bytes, median | Phone bytes, median |
 |---|---|---|---|---|---|---|---|---|---|
-| 1m-quiet (gate) | quiet (35 dB SPL) | 8 | 8/8 | 115.8 s (191.1 s) | 1 | 2 | 1.0 | 944.0 | 105.0 |
-| 1m-talk | talk (55 dB SPL) | 3 | 3/3 | 132.7 s (170.7 s) | 1 | 2 | 1.0 | 980.0 | 112.0 |
+| 1m-quiet (gate) | quiet (35 dB SPL) | 8 | 8/8 | 126.0 s (201.1 s) | 1 | 2 | 1.0 | 1055.0 | 117.0 |
+| 1m-talk | talk (55 dB SPL) | 3 | 3/3 | 137.4 s (154.0 s) | 1 | 2 | 1.0 | 1069.0 | 117.0 |
 
 Each step's time on the air, median (max) in seconds:
 
 | Step | 1m-quiet | 1m-talk |
 |---|---|---|
-| First screen | 58.7 (84.9) | 58.7 (67.2) |
-| Register → household number | 5.9 (20.1) | 6.0 (19.9) |
-| Clinic tap heard | 5.2 (5.4) | 5.2 (5.3) |
-| Clinics patch | 16.3 (33.1) | 16.0 (16.2) |
-| list_clinics rows | 5.5 (14.1) | 5.5 (14.1) |
-| Children patch (fCh covered) | 24.2 (33.6) | 41.2 (48.1) |
+| First screen | 68.0 (82.8) | 68.1 (68.2) |
+| Register → household number | 6.0 (6.1) | 6.0 (6.4) |
+| Clinic tap heard | 5.4 (5.5) | 5.4 (5.5) |
+| Clinics patch | 16.6 (34.0) | 16.4 (16.7) |
+| list_clinics rows | 5.5 (14.1) | 5.5 (5.5) |
+| Children patch (fCh covered) | 24.6 (58.6) | 35.5 (52.3) |
 
 Trials that did not pass:
 
 - none
 
 Reading the results:
-- **The demo takes about 2 minutes on the air,** half of it the first screen. Register answers in about 6 s, and the clinic tap reaches the laptop in about 5 s. A lost tool call or answer costs one retry, 5 s later: the register and query maxima of about 20 s and 14 s are those retries.
+- **The demo takes about 2 minutes on the air,** more than half of it the first screen. Register answers in about 6 s, and the clinic tap reaches the laptop in about 5 s. A lost tool call or answer costs one retry, 5 s later: the register and query maxima of about 20 s and 14 s are those retries.
 - **The covered microphone always loses `fCh`, and one NACK round brings it back.** With people talking, the NACK round takes longer (41 s for the patch instead of 24 s), because the phone waits for quiet before it answers.
 - **One household in every trial,** although the phone retried tool calls: the server's call-key cache answered the retries without running the tool again.
-- **Identical copies fail identically (A16).** Before A16, 4 of 8 trials stopped: a tool call or its answer, sent again byte for byte, failed every time, in a room where the frames around it got through. After the encoding switch, one trial in eight still stopped: the phone missed all 16 copies of one END frame. With a copy number in END's `seq`, the second copy got through. In a fixed room, a frame's sound meets the same echoes and dead spots every time, so repeating it changes nothing; changing its bytes does. Real rooms have standing waves too, so this is expected over the air as well.
+- **Identical copies fail identically (A16).** Before A16, 4 of 8 trials stopped: a tool call or its answer, sent again byte for byte, failed every time, in a room where the frames around it got through. After the encoding switch, one trial in eight still stopped: the phone missed all 16 copies of one END frame. With a copy number in END's `seq`, the second copy got through. After the audit (Dec 16, protocol v2) one trial in eight stopped the same way again: the phone missed all 20 copies of the first screen's END although each had its own copy number, so it never learned the count. Since A19, END's repeats alternate a padded 8-byte form, which moves every tone, and a NACK made without END asks for the gaps it already knows; that trial now completes, and the re-run passes 8 of 8. In a fixed room, a frame's sound meets the same echoes and dead spots every time, so repeating it changes nothing; changing its bytes does. Real rooms have standing waves too, so this is expected over the air as well.
 - **Register with frames lost and duplicated (integration 3) found a sender bug.** When the laptop heard a NACK twice, it ran a whole extra resend round, and it kept running resend rounds already queued after the phone's ACK. Meanwhile the phone's tool call waited for a quiet channel, and its 45 s timeout ran out. Measured on the link alone (the phone loses 30% of what it hears, the laptop hears half of all frames twice, Register right after the first screen is ACKed, 100 seeds): 93 of 100 calls succeeded before A16 and 88 of 100 with it, median 15–17 s. With the fix (a NACK copy heard twice is answered once, since A16's copy number tells a repeat from an echo, and an ACK cancels the message's resends), 100 of 100, median 4.0 s. The browser test had passed once before by luck.
 - **This is a model, not the air.** The run on real devices (`docs/DEMO.md`) is still needed.
 

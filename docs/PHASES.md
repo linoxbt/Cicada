@@ -183,7 +183,7 @@ Found along the way:
 
 **Exit, Gate C (hard).** A full first screen over the air at 1 m with 90% or more first-pass frames. If it fails, stop and switch to Tell.
 
-**Status (Dec 12): Gate C passed, simulated.** In the simulated room at 1 m, 10 of 10 trials delivered the full first screen exactly, and 99.3% of statement frames arrived first time (bar: 90%; worst trial 92.9%). `docs/BENCHMARKS.md` §9. Built and tested:
+**Status (Dec 12): Gate C passed, simulated.** In the simulated room at 1 m, 10 of 10 trials delivered the full first screen exactly, and 99.3% of statement frames arrived first time (bar: 90%; worst trial 92.9%). Re-run Dec 16 under protocol v2: 10 of 10, 100% first time, 64.6 s median. `docs/BENCHMARKS.md` §9. Built and tested:
 - `packages/transport-audio`:
   - the modem, built from the Phase 0 wrapper: one decoder in the deployment's DSS mode and protocol, captured in rate-scaled chunks (A11)
   - band-limited busy detection against an adaptive noise floor, with the device's own sound ignored for 600 ms after it plays
@@ -198,12 +198,12 @@ Found along the way:
 Found along the way:
 - **A stall in the link.** At 44.1 kHz, the link's quiet wait could be left with a fraction of a millisecond below what a timer can represent, and it then re-armed a zero-length timer forever. The simulation found it (one trial ran out of memory); the wait now ends below 1 µs, with a regression test.
 - **Status hidden by the reply.** Over sound, the phone's HELLO_ACK and ACK play for longer than the 3 s "Received …" flash, so the flash never showed. Flashes covered by sending now restart when the reply has played.
-- **Reverberant rooms.** In a live room (RT60 0.8 s), AUDIBLE_FAST fails: the phone never decodes HELLO. ULTRASOUND_NORMAL completes there in 75 s (117 s with one NACK round). The same pattern showed in the simulated Gate A.
+- **Reverberant rooms.** In a live room (RT60 0.8 s), AUDIBLE_FAST fails: the phone never decodes HELLO. ULTRASOUND_NORMAL completes there in 87 s (99.5 s with one NACK round; re-measured Dec 16 under protocol v2). The same pattern showed in the simulated Gate A.
 - **The phone build** needs Vite's `runner` config loader, because its config reads the shared settings code; the `native` loader cannot resolve extensionless imports. Vite warns that `runner` goes away in Vite 9; we stay on Vite 8.
 
 **Owner**
 - Run Gate C on real devices with `docs/GATE_C.md` when a laptop and Android phone are available. The agent reads the two copied logs and records the result. Until then, Gate C stands as simulated.
-- Decision, the protocol for a reverberant room. Default: keep AUDIBLE_FAST, and switch to `CICADA_PROTOCOL=ULTRASOUND_NORMAL` in `.env` (rebuild the phone) if the demo room echoes. The first screen then takes about 75 s instead of 56 s.
+- Decision, the protocol for a reverberant room. Default: keep AUDIBLE_FAST, and switch to `CICADA_PROTOCOL=ULTRASOUND_NORMAL` in `.env` (rebuild the phone) if the demo room echoes. The first screen then takes about 87 s instead of 65 s.
 
 ## Phase 5: Recovery, sessions and byte HUD
 
@@ -224,7 +224,7 @@ Found along the way:
 - **`packages/bench` and `pnpm bench` (M10).** The port of OpenUI's Thesys C1 converter (MIT notice kept), and one set of measures used by both HUDs and by the report, so the numbers cannot drift apart. The JSON baseline is the whole screen after each message, minified, deflated with a C1 dictionary built from full-screen programs only (A15). Reference screens: the first screen is 516 B in codec A against 735 B as deflated JSON (70%); the two demo patches are 77 B and 53 B against 808 B and 834 B (10% and 6%), because JSON has no patch form. `docs/bench-bytes.md`, `docs/BENCHMARKS.md` §10.
 - **Byte HUD on both screens.** The console shows OpenUI raw, codec A, JSON raw and JSON deflated per message; the phone shows the bytes it received with the JSON size beside them, and all four in Details. A browser test checks both HUDs against `docs/bench-bytes.json`, number for number, after the first screen and after the clinic patch.
 - **Persistence (§12).** The phone saves its program, session, library hash and typed form state after each message and on session adoption, and restores them on reload; state from a different build is dropped. A browser test reloads the phone mid-demo and gets the screen, the typed values and the session back. Reloading the page itself in airplane mode needs Phase 6's offline PWA.
-- **Mic cover, simulated.** The simulated room can cover a microphone for a time window: about 40 dB off the room's sound, but not the microphone's own hiss. Covering the phone for one statement lost it in 3 of 3 trials, and all 3 recovered it exactly through one NACK round, 65.0 s median against 55.6 s uncovered (`docs/BENCHMARKS.md` §9). A transport test does the same over a perfect wire.
+- **Mic cover, simulated.** The simulated room can cover a microphone for a time window: about 40 dB off the room's sound, but not the microphone's own hiss. Covering the phone for one statement lost it in 3 of 3 trials, and all 3 recovered it exactly through one NACK round, 65.0 s median against 55.6 s uncovered (Dec 16, protocol v2: 74.9 s against 64.6 s; `docs/BENCHMARKS.md` §9). A transport test does the same over a perfect wire.
 - **Dictionary freeze.** `pnpm dict:freeze` records the dictionary's hash in `packages/protocol/dict/frozen.json`; after that, `pnpm dict:build` refuses to write a different dictionary under the same id, and a test fails if the shipped one differs. Not applied yet: the dictionary is still built from the spec's three stand-in programs, because the model corpus is blocked on Nebius credits.
 
 Found and fixed:
@@ -312,7 +312,7 @@ Already built in Phase 3: NACK and selective retransmit, the lost-END rule, HELL
 
 **Status (Dec 14).**
 - Built and tested on simulated sound, in-process and in real browsers:
-  - Simulated sound, first screen, 20 seeds each: 1 phone at 30% loss 20/20 (104 s mean); 2 phones 19/20 (158 s); 3 phones 20/20 (205 s); 5 phones at 20% loss 20/20 (218 s). Replies spread over 2.5 s slots, so each extra phone costs time.
+  - Simulated channel, first screen, 20 seeds each (`pnpm bench:phones`, Dec 16): 1 phone at 30% loss 20/20 (103 s mean); 2 phones 19/20 (151 s); 3 phones 20/20 (201 s); 5 phones at 20% loss 20/20 (220 s). Replies spread over 2.5 s slots, so each extra phone costs time.
   - In-process (`apps/server/src/nearby.test.ts`): a real HTTP server and hub, two Wi-Fi phones and one Bluetooth phone through a fake radio; all three had the first screen in 0.12 s, and each tap reached the laptop with its own address.
   - Browser (`apps/receiver/e2e/nearby.spec.ts`): the console on "nearby" and two phones in separate browser profiles over Wi-Fi; both had the first screen in seconds, and one phone's Register brought the clinic table to that phone only while the other kept its own typed name.
 - A tap is private only with two or more phones. With one phone, the room is that phone: the answer to its tap joins the room's screen and conversation, as before A18. Found by the full browser suite (Gate D and the soak measured the next update without the clinic table); both pass again.
@@ -334,6 +334,7 @@ A full audit on Dec 15 (requirements, wiring, security, robustness) found issues
 **Exactly-once and the link**
 - The phone saves its next msgId and call id with its identity, and call keys carry the phone's nonce. Before, a reloaded phone restarted its counters, and the laptop handed it the cached result of an earlier call (in a test, Bob's tap got Amina's registration). The laptop forgets inbound messages after 2 minutes; the server's call cache keeps 512 results for 10 minutes and drops a failed call so a retry runs it again.
 - A corrupted HELLO can no longer wipe the phone's screen: a new session must be confirmed by a second frame of it. One corrupted msgId no longer cuts an unfinished message short: the receiver switches message only after two frames of the new one.
+- A19: END's repeats alternate a padded 8-byte form, and a NACK made without END lists the gaps below the highest statement heard. The re-run of the simulated Gate D found a phone that missed all 20 copies of one END (each had its own copy number) and so never learned how many statements to expect; that trial now completes. A link test reproduces it with a channel that drops every 7-byte END.
 - A phone on another build is left out of the room instead of blocking the laptop for every phone. The receiver accepts frames up to 140 B whatever its own `frameMax`. Codec A refuses to inflate past 64 KB.
 
 **Console**
@@ -359,9 +360,24 @@ A full audit on Dec 15 (requirements, wiring, security, robustness) found issues
 - Decision, app updates. Default: the new version is downloaded in the background and used on the next launch (`registerType: "prompt"`); before, an update could reload the phone in the middle of a demo.
 - Decision, offline cache size. Default: keep all 11 MB (about 1,700 files, mostly icon chunks the renderer loads lazily). Trimming it would make some screens fail offline, which is the case Cicada exists for.
 
+- The laptop runs a different build (component library or dictionary): the phone shows a blocking notice saying so and how to fix it, and clears it when a matching laptop starts a session. Before, it showed one short error line that the next status update could hide.
+- Both frame logs show a split statement's fragment number (`s4.1`), so fragments no longer look like duplicates.
+
+**Prompt**
+- "A first screen has at most 12 statements" now says "not counting `$variable` lines", matching the reference first screen (14 statements, 12 of them drawing). The model benchmark counts the same way.
+
+**Accessibility and look**
+- Dimmed text is `#7a8691` (5.3:1 on the background, WCAG AA); it was 3.2:1. The console announces its sync state and the turn log politely and its errors as alerts.
+- The phone's home-screen icons use the signal cyan of the redesign; they were still green.
+
 **Hosted site**
 - Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, a `Permissions-Policy` limited to microphone, Bluetooth and the wake lock, and `Cross-Origin-Opener-Policy`.
+
+**Dependencies**
+- `zod` below 4.6.6 (pulled in by `@ag-ui/core`, which asks for zod 3) and `katex` below 0.18.2 have published advisories. Root `pnpm.overrides` lift both to patched versions; `pnpm audit --prod` reports none. The AG-UI code is not in any built page or the server bundle, so running it on zod 4 is untested and unused.
 
 **Docs**
 - Gate A is reported as "passed in the simulated room" wherever the data came from the simulator; `pnpm spike:report` now labels it itself. The real-air verdict needs devices.
 - `.env.example`: the echoey-room fallback is `ULTRASOUND_NORMAL` (the Gate C finding), and `THESYS_API_KEY` is marked as not read: the Gateway fallback was not built. Decision: not building it. Default: the replay recordings cover a venue without internet; the Gateway would also drop `editMode`, tool calls and bindings (SPEC §6).
+- The demo script's Register row said the phone shows "Registered, H-0042, Packs: 3". The reference screen's callout shows "Registered" and "Packs: 3"; the household id appears in the console's turn log. The script now says so, and the browser test checks the packs line on the phone.
+- The multi-phone figures came from a script that was never committed. `pnpm bench:phones` now produces them (`docs/bench-sim/phones.md`).

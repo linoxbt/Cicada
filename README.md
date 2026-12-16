@@ -10,7 +10,7 @@ A model on an online laptop writes an interface. The laptop plays it through its
 |---|---|
 | ![The sender console: the prompt, the mirror of what the phone gets, statement chips and the byte HUD](docs/img/console.png) | ![The phone: the household form, received over sound](docs/img/phone.png) |
 
-*Both screens from the browser test, after the first screen arrived. Over sound it takes about 58 s; see [Limits](#limits-and-roadmap).*
+*Both screens from the browser test, after the first screen arrived. Over sound it takes about 65 s; see [Limits](#limits-and-roadmap).*
 
 ## Who it's for
 
@@ -135,7 +135,7 @@ The full layout, every frame type, the codec, sessions, timing and two byte-leve
 | Check | Result | Where |
 |---|---|---|
 | Recovery at 30% loss in both directions (M7) | 99.5% of 200 runs fully recovered; nothing rendered twice | [BENCHMARKS §7](docs/BENCHMARKS.md#7-link-recovery-phase-3-m7) |
-| First screen as sound at 1 m, simulated room (Gate C) | 10 of 10 trials complete; 99.3% of frames heard the first time | [BENCHMARKS §9](docs/BENCHMARKS.md#9-gate-c-simulated-phases-4-to-6) |
+| First screen as sound at 1 m, simulated room (Gate C) | 10 of 10 trials complete; 100% of frames heard the first time (re-run Dec 16) | [BENCHMARKS §9](docs/BENCHMARKS.md#9-gate-c-simulated-phases-4-to-6) |
 | Whole demo as sound, mic covered for one card, simulated room (Gate D) | 8 of 8 at 1 m quiet, 3 of 3 with people talking | [BENCHMARKS §11](docs/BENCHMARKS.md#11-gate-d-simulated-phase-6) |
 | Five demo runs in a row, no restart (Phase 7 exit) | see BENCHMARKS §12 | [BENCHMARKS §12](docs/BENCHMARKS.md#12-demo-soak-phase-7) |
 | Over the air on real devices (Gates A, C, D) | not run yet: needs a laptop and an Android phone | [BENCHMARKS §13](docs/BENCHMARKS.md#13-physical-test-matrix-spec-16) |
@@ -144,11 +144,11 @@ The simulated room models a speaker, the room's echo and noise, a phone micropho
 
 ## Limits and roadmap
 
-- **Speed.** Sound carries about 9 bytes per second here (8.7 B/s on the console's HUD for the first screen). The first screen (14 statements, 629 B on air) takes about 58 s. A follow-up patch takes 10–16 s. The spec's target for the first screen was 45 s. Shorter screens from the model are the planned fix.
-- **Echoey rooms.** In a simulated room with a long echo (RT60 0.8 s), the default audible protocol fails and ultrasound works, at about 75 s for the first screen. It's a one-line change in `.env`.
+- **Speed.** Sound carries about 11 bytes per second here. The first screen (14 statements, 723 B on air with the start signals) takes about 65 s in the simulated room. A follow-up patch takes 11–17 s. The spec's target for the first screen was 45 s. Shorter screens from the model are the planned fix.
+- **Echoey rooms.** In a simulated room with a long echo (RT60 0.8 s), the default audible protocol fails and ultrasound works, at about 87 s for the first screen. It's a one-line change in `.env`.
 - **iOS is untested.** Android Chrome is the target.
 - **No encryption yet.** Anyone in the room can hear the frames. CRC-8 catches noise, not tampering.
-- **Many phones cost time over sound.** Each phone answers in its own reply slot. In the simulated room at 30% loss, the first screen reached 1 phone in 104 s on average, 2 phones in 158 s and 3 in 205 s (19–20 of 20 runs each).
+- **Many phones cost time over sound.** Each phone answers in its own reply slot. On a simulated channel at 30% loss, the first screen reached 1 phone in 103 s on average, 2 phones in 151 s and 3 in 201 s (19–20 of 20 runs each; `pnpm bench:phones`).
 - **Bluetooth is untested on a real radio.** The bridge and the phone's transport are tested against a fake radio. How many Bluetooth phones one laptop takes at once depends on its Bluetooth stack.
 - **Next transports:** SMS and LoRa. The link engines run on any `Transport`; sound, Wi-Fi and Bluetooth are three implementations.
 
@@ -160,7 +160,7 @@ The build follows the installed packages over the build spec wherever they disag
 - **ggwave (A9, A11).** ggwave returns signed bytes and doesn't enforce its 140-byte limit. Phones capturing at 44.1 kHz need a rate-scaled chunk size. Both ends must agree on DSS, or almost every frame decodes into scrambled bytes.
 - **Frame size and settings (A12).** `FRAME_MAX` is 120 by default and lives in `.env` with the protocol, DSS and volume.
 - **Sessions and recovery (A5, A13, A16).** HELLO and message numbering are defined. A NACK round counts only once it is answered, so lost NACKs don't use up the three rounds. No resend repeats an earlier copy's bytes.
-- **First-screen size (A14).** The spec's reference first screen is 14 statements and 516 B compressed, not the 9 statements and 143 B it estimated, so it takes about 58 s instead of 22 s.
+- **First-screen size (A14).** The spec's reference first screen is 14 statements and 516 B compressed, not the 9 statements and 143 B it estimated, so it takes about 65 s instead of 22 s.
 - **Many phones, Wi-Fi and Bluetooth (A18).** Protocol v2 adds a phone address to every frame; the spec had one phone and sound only.
 - **Demo script (A10).** The covered-microphone moment uses the three-statement children-under-five follow-up, so part of the patch can visibly land first.
 - **JSON baseline (A15).** The C1 JSON is minified, a patch is compared against the whole screen, and the C1 dictionary is trained on full screens only.

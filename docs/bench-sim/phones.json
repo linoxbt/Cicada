@@ -1,0 +1,48 @@
+{
+  "seeds": 20,
+  "rows": [
+    {
+      "phones": 1,
+      "loss": 0.3,
+      "passed": 20,
+      "runs": 20,
+      "meanSeconds": 103,
+      "maxSeconds": 119,
+      "failures": []
+    },
+    {
+      "phones": 2,
+      "loss": 0.3,
+      "passed": 19,
+      "runs": 20,
+      "meanSeconds": 151,
+      "maxSeconds": 218,
+      "failures": [
+        {
+          "seed": 20,
+          "ok": false,
+          "seconds": null,
+          "reason": "phone 2 missing 9"
+        }
+      ]
+    },
+    {
+      "phones": 3,
+      "loss": 0.3,
+      "passed": 20,
+      "runs": 20,
+      "meanSeconds": 201,
+      "maxSeconds": 272,
+      "failures": []
+    },
+    {
+      "phones": 5,
+      "loss": 0.2,
+      "passed": 20,
+      "runs": 20,
+      "meanSeconds": 220,
+      "maxSeconds": 333,
+      "failures": []
+    }
+  ]
+}

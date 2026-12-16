@@ -29,7 +29,7 @@ From SPEC §18. Rewrite it in your own voice before posting; keep the tag, the v
 
 Record on the real devices after a clean rehearsal of [DEMO.md](DEMO.md). Keep sound on in both cuts: the chirps are the point.
 
-**1-minute cut** (for the post and the entry). The first screen takes about 58 s on the air, so this cut skips most of the transmission. The 2-minute cut shows it whole.
+**1-minute cut** (for the post and the entry). The first screen takes about 65 s on the air, so this cut skips most of the transmission. The 2-minute cut shows it whole.
 
 | Time | Shot | Caption |
 |---|---|---|
@@ -50,7 +50,7 @@ Only numbers measured in this repository; each links to where it comes from. Re-
 | First screen, OpenUI against JSON, raw | 873 B against 3,190 B | [BENCHMARKS §10](BENCHMARKS.md#10-bytes-openui-against-json-phase-5-m10) |
 | A follow-up patch against resending the screen as deflated JSON | 53 B against 834 B (6%) | same |
 | Recovery at 30% loss | 99.5% of 200 runs | [BENCHMARKS §7](BENCHMARKS.md#7-link-recovery-phase-3-m7) |
-| First screen time on the air | about 58 s at about 9 B/s | [BENCHMARKS §7](BENCHMARKS.md#the-first-screen-is-over-the-45-s-target-a14) |
+| First screen time on the air | about 65 s at about 11 B/s (simulated room) | [BENCHMARKS §7](BENCHMARKS.md#the-first-screen-is-over-the-45-s-target-a14) |
 
 Say plainly that the compressed numbers come from a stand-in corpus until the held-out run, and that the over-the-air results so far are from a simulated room.
 
