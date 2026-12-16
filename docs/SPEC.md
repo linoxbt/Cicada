@@ -409,7 +409,7 @@ export const promptOptions: PromptOptions = {
     "Write root first, then layout statements, then form controls, then data arrays last.",
     "Use short statement names of 2 to 6 characters (hdr, frm, fName, btns).",
     "Keep labels under 4 words. No decorative or explanatory text.",
-    "A first screen has at most 12 statements. Tables show at most 5 rows.",
+    "A first screen has at most 12 statements, not counting $variable lines. Tables show at most 5 rows.",  // [audit A10]
     "Bind every input to a $variable so the phone can react without asking you again.",
     "Use Query and Mutation with the provided tools. Never invent tool names.",
     "In edit mode, output only the statements that change or are new.",
@@ -1006,7 +1006,7 @@ frm = Form("reg", btns, [fNm, fPh, fSz, fCh, fNd])
 | 0:10 | Type prompt 1 on the laptop | Model streams on the laptop; chirps start |
 | 0:15 | — | Phone shows the header within seconds, then fields appear one by one; HUD bytes climb |
 | 0:50 | Volunteer fills the form; changes "People" | HUD on both screens stays at 0 bytes during local interaction |
-| 1:10 | Tap Register | Phone chirps a short burst; "Registered, H-0042, Packs: 3" appears |
+| 1:10 | Tap Register | Phone chirps a short burst; "Registered, Packs: 3" appears on the phone and "register_household → H-0042" in the laptop's turn log [audit A11: the reference program's Callout shows no id] |
 | 1:25 | Phone sends the action; laptop streams a patch | Clinic table appears under the form (2–3 statements) |
 | 1:50 | Type "Add a field for children under five"; cover the phone mic while the second statement plays [A10] | Part of the patch lands (the form is still there, without the new field); status shows "Waiting for 1 card"; uncover; NACK chirp; the new field fills in |
 | 2:15 | Point at the HUD | Bytes over air vs JSON raw and deflated for the same screens |

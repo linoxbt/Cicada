@@ -6,7 +6,7 @@
 // a tool that doesn't exist is also unclean, because it would fail at runtime (tool-not-found).
 // Acceptance (M2): every prompt clean at least 9 times out of 10.
 // Brevity (SPEC §19): every benchmark prompt is a first turn, so a program over
-// BREVITY_LIMIT statements breaks the prompt's "at most 12 statements" rule. It is counted, not
+// BREVITY_LIMIT statements (not counting $variable declarations) breaks the prompt's 12-statement rule. It is counted, not
 // failed: the table shows it so a model that ignores the rule loses on screen time.
 
 /** The prompt rule's cap for a first screen (packages/library promptOptions). */

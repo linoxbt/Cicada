@@ -327,7 +327,7 @@ Before finishing, walk your output and verify:
 - Write root first, then layout statements, then form controls, then data arrays last.
 - Use short statement names of 2 to 6 characters (hdr, frm, fName, btns).
 - Keep labels under 4 words. No decorative or explanatory text.
-- A first screen has at most 12 statements. Tables show at most 5 rows.
+- A first screen has at most 12 statements, not counting $variable lines. Tables show at most 5 rows.
 - Bind every input to a $variable so the phone can react without asking you again.
 - Use Query and Mutation with the provided tools. Never invent tool names.
 - In edit mode, output only the statements that change or are new.

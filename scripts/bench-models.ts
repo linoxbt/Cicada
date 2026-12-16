@@ -68,7 +68,7 @@ async function runJob(job: (typeof jobs)[number]): Promise<BenchRecord> {
     return {
       ...job, callOk: true, raw: r.text, program, clean: report.clean,
       errorCodes: report.errors.map((e) => e.code), unknownTools: report.unknownTools, unresolved: report.unresolved,
-      statementCount: report.statementCount, chars: program.length, tokensIn: r.tokensIn, tokensOut: r.tokensOut, ms: r.ms, firstTokenMs: r.firstTokenMs,
+      statementCount: report.screenStatementCount, chars: program.length, tokensIn: r.tokensIn, tokensOut: r.tokensOut, ms: r.ms, firstTokenMs: r.firstTokenMs,
     };
   } catch (err) {
     const callError = err instanceof ModelError ? `${err.code}: ${err.message}` : String(err);

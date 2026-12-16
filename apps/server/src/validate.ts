@@ -11,6 +11,8 @@ const knownTools: ReadonlySet<string> = new Set(TOOL_NAMES);
 
 export interface ProgramReport {
   statementCount: number;
+  /** Statements other than `$variable` declarations: what the prompt's 12-statement rule counts. */
+  screenStatementCount: number;
   /** Non-warning parser errors: the program (or part of it) does not render as written. */
   errors: ValidationError[];
   warnings: ValidationError[];
@@ -45,6 +47,7 @@ export function checkProgram(program: string): ProgramReport {
   const hasRoot = r.root !== null;
   return {
     statementCount: r.meta.statementCount,
+    screenStatementCount: r.meta.statementCount - Object.keys(r.stateDeclarations ?? {}).length,
     errors,
     warnings,
     unresolved: r.meta.unresolved,
