@@ -1,12 +1,12 @@
 """Draws the phone app's icons (apps/receiver/public): the Cicada mark, a dot and three sound
-arcs in the accent green on the dark background (SPEC §15 visual identity). Run once:
+arcs in the signal cyan on the dark background (SPEC §15 visual identity). Run once:
 python3 scripts/pwa-icons.py. Needs Pillow."""
 from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-BG = (14, 17, 16)
-GREEN = (123, 211, 137)
+BG = (9, 11, 16)  # --bg #090b10
+SIGNAL = (0, 229, 255)  # --signal #00e5ff
 OUT = Path(__file__).resolve().parent.parent / "apps" / "receiver" / "public"
 
 
@@ -17,11 +17,11 @@ def mark(size: int, padding: float) -> Image.Image:
     inner = s * (1 - 2 * padding)
     cx, cy = s * padding + inner * 0.30, s / 2
     r = inner * 0.07
-    d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=GREEN)
+    d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=SIGNAL)
     width = max(4, int(inner * 0.055))
     for i in range(1, 4):
         R = inner * (0.13 + 0.17 * i)
-        d.arc((cx - R, cy - R, cx + R, cy + R), start=-45, end=45, fill=GREEN, width=width)
+        d.arc((cx - R, cy - R, cx + R, cy + R), start=-45, end=45, fill=SIGNAL, width=width)
     return img.resize((size, size), Image.LANCZOS)
 
 

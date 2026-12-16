@@ -37,6 +37,11 @@ export function App({ phone }: { phone: Phone }) {
           This browser kept voice processing on ({s.audio.processing.join(", ")}), which can stop sound from decoding. Try Chrome, and use the phone's own speaker and mic.
         </div>
       )}
+      {s.mismatch && (
+        <div className="listen-bar warn" role="alert" data-testid="mismatch">
+          {s.mismatch}
+        </div>
+      )}
       {s.program && phone.needsGesture && !s.ready && (
         // A screen restored from the last visit hides the empty page's button: offer it here.
         <div className="listen-bar">
@@ -246,7 +251,7 @@ function Details({ s }: { s: Snapshot }) {
           <ol className="frames mono" aria-label="Frame log">
             {s.frames.slice(0, 30).map((f) => (
               <li key={f.id} className={f.direction}>
-                {f.direction === "in" ? "←" : "→"} {f.type} m{f.msgId} s{f.seq} {f.bytes} B
+                {f.direction === "in" ? "←" : "→"} {f.type} m{f.msgId} s{f.seq}{f.frag !== null ? `.${f.frag}` : ""} {f.bytes} B
               </li>
             ))}
           </ol>

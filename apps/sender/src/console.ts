@@ -66,6 +66,8 @@ export interface FrameEntry {
   type: string;
   msgId: number;
   seq: number;
+  /** Fragment index, or null for a frame that is not part of a split statement. */
+  frag: number | null;
   bytes: number;
   /** A18: the phone it went to (0: every phone) or came from. */
   peer: number;
@@ -471,6 +473,14 @@ export class SenderConsole {
     });
   }
 
+  /** Stops everything this console started: the running turn, the health retry and the link. */
+  dispose(): void {
+    this.abortTurns();
+    if (this.healthTimer) clearTimeout(this.healthTimer);
+    this.healthTimer = null;
+    this.teardown();
+  }
+
   private teardown(): void {
     if (this.nearbyTimer) clearInterval(this.nearbyTimer);
     this.nearbyTimer = null;
@@ -497,7 +507,7 @@ export class SenderConsole {
   // Link events
 
   private logFrame(side: "laptop" | "phone", direction: "out" | "in", f: Frame, bytes: number, at: number): void {
-    const entry: FrameEntry = { id: ++this.ids, at, direction, side, type: frameTypeName(f.type), msgId: f.msgId, seq: f.seq, bytes, peer: f.peer };
+    const entry: FrameEntry = { id: ++this.ids, at, direction, side, type: frameTypeName(f.type), msgId: f.msgId, seq: f.seq, frag: f.frag > 0 || !f.last ? f.frag : null, bytes, peer: f.peer };
     this.set({ frames: [entry, ...this.snap.frames].slice(0, FRAME_LOG) });
   }
 

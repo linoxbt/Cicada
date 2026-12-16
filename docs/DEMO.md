@@ -49,7 +49,7 @@ The phone app has the four `CICADA_*` sound settings built in. **If `.env` chang
 | 0:10 | On the laptop, type "I'm a flood relief volunteer in Ward 4. Register a household." and press **Send** | The model writes on the laptop; chirps start |
 | 0:15 | — | The phone shows the header within seconds, then the form, field by field; both byte counters climb. The first screen takes about a minute |
 | 0:50 | On the phone, fill in the form: name, phone, change **People** to 5+, pick **Water** | Both byte counters stay where they were: typing costs nothing on the air |
-| 1:10 | Tap **Register** | The phone chirps a short burst; "Registered, H-0042, Packs: 3" appears about 6 s later |
+| 1:10 | Tap **Register** | The phone chirps a short burst; "Registered, Packs: 3" appears about 6 s later, and the laptop's turn log shows "RPC register_household → H-0042" |
 | 1:25 | — | The phone sends the tap; the laptop writes a patch; a clinic table appears under the form, with the typed values kept |
 | 1:50 | Type "Add a field for children under five" and press **Send**. **Cover the phone's microphone with a finger while the second card plays**, then uncover | The form stays, without the new field; the status says "Waiting for 1 card"; the phone chirps a NACK; the field appears |
 | 2:15 | Point at the byte counters | Bytes over the air against the same screens as JSON, raw and deflated |

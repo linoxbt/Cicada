@@ -7,8 +7,6 @@ import type { OutboundMessage, OutStatement } from "@cicada/link";
 import { minify, StatementSplitter, type Statement } from "@cicada/protocol";
 import { candidateProgram, type StatementError, statementErrors } from "./validate";
 
-export type StatementState = "queued" | "fixing" | "dropped";
-
 export interface PipelineEvents {
   /** A statement entered the send queue (possibly after a fix). */
   queued?: (s: OutStatement, fixed: boolean) => void;

@@ -191,7 +191,7 @@ function TopBar({ s, model }: { s: Snapshot; model: SenderConsole }) {
             </span>
           )}
         </span>
-        <span className={`pill ${s.blocked ? "bad" : s.synced ? "live" : ""}`}>
+        <span className={`pill ${s.blocked ? "bad" : s.synced ? "live" : ""}`} role="status" aria-live="polite">
           <span className={`dot ${s.synced && !s.blocked ? "on" : ""}`} />
           {s.blocked ? "Version mismatch" : !s.synced ? "Waiting for phone" : s.phones.length > 1 ? `${s.phones.filter((p) => p.state === "ok").length} phones in sync` : "Phone in sync"}
         </span>
@@ -236,15 +236,15 @@ function Prompt({ s, model }: { s: Snapshot; model: SenderConsole }) {
       <button className="btn primary" type="submit" disabled={s.busy || !s.health?.ok || s.blocked}>
         {s.busy ? "Sending…" : "Send"}
       </button>
-      {s.healthError && <p className="error">{s.healthError}</p>}
-      {s.error && <p className="error">{s.error}</p>}
+      {s.healthError && <p className="error" role="alert">{s.healthError}</p>}
+      {s.error && <p className="error" role="alert">{s.error}</p>}
     </form>
   );
 }
 
 function TurnLog({ s }: { s: Snapshot }) {
   return (
-    <ol className="turns" aria-label="Turn log">
+    <ol className="turns" aria-label="Turn log" aria-live="polite" aria-relevant="additions">
       {s.turns.map((t) => (
         <li key={t.id} className={t.direction}>
           {t.text && <div>{t.text}</div>}
@@ -356,7 +356,7 @@ function FrameLog({ s }: { s: Snapshot }) {
     <ol className="frames mono" aria-label="Frame log">
       {s.frames.slice(0, 40).map((f) => (
         <li key={f.id} className={f.side}>
-          {f.side === "laptop" ? (f.direction === "out" ? "→" : "←") : "⇠"} {f.type} m{f.msgId} s{f.seq} {f.bytes} B
+          {f.side === "laptop" ? (f.direction === "out" ? "→" : "←") : "⇠"} {f.type} m{f.msgId} s{f.seq}{f.frag !== null ? `.${f.frag}` : ""} {f.bytes} B
         </li>
       ))}
     </ol>

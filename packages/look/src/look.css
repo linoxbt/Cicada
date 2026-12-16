@@ -20,7 +20,7 @@
   --line-strong: rgba(238, 244, 246, 0.16);
   --text: #eef4f6;
   --muted: #8a98a3;
-  --dim: #56626c;
+  --dim: #7a8691; /* 5.3:1 on --bg: WCAG AA for small text (was #56626c, 3.2:1) */
   --signal: #00e5ff;
   --signal-soft: #8ceaff;
   --signal-glow: rgba(0, 229, 255, 0.35);

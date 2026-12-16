@@ -16,7 +16,7 @@ import {
   phoneToolProvider,
   travels,
 } from "@cicada/link";
-import { DICT_ID, DICT_SHA256, type Frame, FrameType, frameTypeName, hash4FromHex } from "@cicada/protocol";
+import { DICT_ID, DICT_SHA256, ErrorCode, type Frame, FrameType, frameTypeName, hash4FromHex } from "@cicada/protocol";
 import { BroadcastChannelTransport, type Impairment, NO_IMPAIRMENT, type SocketState, type Transport, WebBluetoothTransport, WebSocketTransport, hasWebBluetooth, hubUrl } from "@cicada/transport";
 import type { AudioTransport } from "@cicada/transport-audio";
 import { ScreenWakeLock, type WebAudioIO, createWebAudioTransport } from "@cicada/transport-audio/web";
@@ -95,6 +95,8 @@ export interface FrameEntry {
   type: string;
   msgId: number;
   seq: number;
+  /** Fragment index, or null for a frame that is not part of a split statement. */
+  frag: number | null;
   bytes: number;
 }
 
@@ -129,6 +131,11 @@ export interface Snapshot {
   /** A short note over the screen, such as "Link saved for later" (SPEC §13). */
   toast: string | null;
   versions: { library: string; dictionary: string };
+  /**
+   * The laptop runs a different Cicada build (library or dictionary): the phone refuses its
+   * session, so nothing will arrive until one side is updated. Shown as a blocking notice.
+   */
+  mismatch: string | null;
   error: string | null;
 }
 
@@ -206,6 +213,7 @@ export class Phone {
       address: this.identity.address,
       toast: null,
       versions: { library: "", dictionary: `#${DICT_ID} ${DICT_SHA256.slice(0, 8)}` },
+      mismatch: null,
       error: null,
     };
   }
@@ -433,7 +441,7 @@ export class Phone {
   }
 
   private log(direction: "in" | "out", f: Frame, bytes: number): void {
-    const entry: FrameEntry = { id: ++this.ids, direction, type: frameTypeName(f.type), msgId: f.msgId, seq: f.seq, bytes };
+    const entry: FrameEntry = { id: ++this.ids, direction, type: frameTypeName(f.type), msgId: f.msgId, seq: f.seq, frag: f.frag > 0 || !f.last ? f.frag : null, bytes };
     this.set({ frames: [entry, ...this.snap.frames].slice(0, FRAME_LOG) });
   }
 
@@ -487,11 +495,12 @@ export class Phone {
       saveIdentity(this.storage, this.identity);
     });
     link.events.on("session", (e) => {
+      if (this.snap.mismatch) this.set({ mismatch: null });
       if (e.reset) {
         this.program.reset();
         this.msgId = null;
         this.formState = {};
-      this.mountState = {};
+        this.mountState = {};
         this.set({ program: "", streaming: false, chips: [], bytesIn: 0, bytes: null });
         this.setStatus({ receiving: null, waitingFor: null, newSessionAt: Date.now() });
       }
@@ -541,8 +550,14 @@ export class Phone {
         this.setStatus({ sending: null, ...resumeFlashes(this.status, this.sendStartedAt, now) });
       }
     });
-    link.events.on("error", (e) => this.set({ error: e.source === "remote" ? `Laptop: ${e.text}` : e.text }));
+    link.events.on("error", (e) => {
+      if (e.source === "local" && (e.code === ErrorCode.LIBRARY_MISMATCH || e.code === ErrorCode.DICTIONARY_MISMATCH)) {
+        const what = e.code === ErrorCode.LIBRARY_MISMATCH ? "component library" : "compression dictionary";
+        this.set({ mismatch: `The laptop runs a different Cicada build (its ${what} differs from this phone's), so this phone cannot show its screens. Update both to the same version: reload this page while online, or rebuild the laptop.` });
+        return;
+      }
+      this.set({ error: e.source === "remote" ? `Laptop: ${e.text}` : e.text });
+    });
   }
 }
 
-export { FLASH_MS };

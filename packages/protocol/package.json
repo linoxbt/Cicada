@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Cicada wire protocol v1: frames, CRC-8, fragmentation, statement splitter, codec A and session rules",
+  "description": "Cicada wire protocol v2: frames, CRC-8, fragmentation, statement splitter, codec A and session rules",
   "exports": {
     ".": "./src/index.ts"
   },

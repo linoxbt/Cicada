@@ -118,6 +118,7 @@ test("integration 3: Register creates exactly one household when frames are lost
   await screen.getByPlaceholder("Full name").fill("Amina Bello");
   await screen.getByRole("button", { name: "Register" }).click();
   await expect(screen.getByText("Registered")).toBeVisible({ timeout: 120_000 });
+  await expect(screen.getByText(/^Packs: [123]$/)).toBeVisible();
   // The action that follows the call brings the clinic table; by then every retry is over.
   await expect(screen.getByRole("cell", { name: "Market Road Aid Point" })).toBeVisible({ timeout: 300_000 });
   expect(await registrations()).toBe(1);
