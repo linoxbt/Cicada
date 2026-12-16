@@ -110,6 +110,8 @@ interface Stored {
   /** Transmissions of each statement so far. */
   sends: Map<number, number>;
   end: Frame | null;
+  /** ENDs transmitted so far; every other one is the padded form (A19). */
+  endSends: number;
   /** END's payload fields, to build an END for one phone or with another reply spread. */
   endInfo: { count: number; mode: 0 | 1; programHash: Hash4 } | null;
   /** Phones that must ACK before the message is done. Grows when an unknown phone answers. */
@@ -307,6 +309,7 @@ export class SenderLink {
         alt: new Map(),
         sends: new Map(),
         end: null,
+        endSends: 0,
         endInfo: null,
         expected: new Set(),
         nacks: new Map(),
@@ -625,7 +628,12 @@ export class SenderLink {
    * END for a round. One phone left to answer: addressed to it, so the others (which re-ACK
    * every END they hear) stay quiet. Otherwise to everyone the message was for.
    */
-  private endFor(stored: Stored, targets: number[] = this.outstanding(stored)): Frame {
+  /** The next END to transmit for a repeat: the normal and padded forms alternate (A19). */
+  private nextEnd(stored: Stored): Frame {
+    return this.endFor(stored, this.outstanding(stored), stored.endSends++ % 2 === 1);
+  }
+
+  private endFor(stored: Stored, targets: number[] = this.outstanding(stored), padded = false): Frame {
     const to = stored.to !== ALL_PHONES ? stored.to : targets.length === 1 ? targets[0]! : ALL_PHONES;
     const phones = to === ALL_PHONES ? this.replySpread() : 1;
     return frame({
@@ -634,7 +642,7 @@ export class SenderLink {
       session: this.session.session,
       msgId: stored.msgId,
       peer: to,
-      payload: encodeEnd({ ...stored.endInfo!, phones }),
+      payload: encodeEnd({ ...stored.endInfo!, phones }, { padded }),
     });
   }
 
@@ -705,6 +713,7 @@ export class SenderLink {
     m.stored.endInfo = { count: m.texts.length, mode: m.patch ? 1 : 0, programHash: programHashSync(m.texts) };
     m.stored.expected = new Set(m.to !== ALL_PHONES ? [m.to] : this.session.present());
     const end = (m.stored.end = this.endFor(m.stored, m.to !== ALL_PHONES ? [m.to] : []));
+    m.stored.endSends = 1;
     // A receiver that missed every HELLO so far still adopts the session here, then asks for
     // what it is missing when END arrives.
     if (this.session.needsHello && m.texts.length > 1) await this.transmitOne(this.helloFrame(), true);
@@ -748,10 +757,9 @@ export class SenderLink {
     const worst = Math.max(1, ...[...stored.nacks.entries()].filter(([p]) => !stored.acked.has(p)).map(([, n]) => n));
     const copies = Math.min(MAX_RESEND_COPIES, worst);
     const order = [...seqs].filter((s) => stored.frames.has(s)).sort((a, b) => a - b);
-    const end = this.endFor(stored);
     const frames: Frame[] = [];
     for (let i = 0; i < copies; i++) frames.push(...order.flatMap((s) => this.nextFrames(stored, s)));
-    for (let i = 0; i < copies; i++) frames.push(end);
+    for (let i = 0; i < copies; i++) frames.push(this.nextEnd(stored));
     await this.transmit(frames, () => this.isDone(stored));
     if (this.isDone(stored)) return;
     await this.awaitWindow(stored);
@@ -782,8 +790,7 @@ export class SenderLink {
       if (!this.running || this.session.session !== session || !stored?.end) return;
       if (this.hasResend(msgId) || this.isDone(stored)) return; // a late NACK or ACK arrived
       await this.channel.quiet(this.t.senderGuardMs, () => this.running);
-      const end = this.endFor(stored);
-      await this.transmit(Array.from({ length: n }, () => end));
+      await this.transmit(Array.from({ length: n }, () => this.nextEnd(stored)));
       await this.awaitWindow(stored);
       if (this.isDone(stored) || this.hasResend(msgId)) return;
     }

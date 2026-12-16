@@ -128,3 +128,17 @@ describe("ERROR", () => {
     expect(decodeError(new Uint8Array(0))).toBeNull();
   });
 });
+
+describe("END padding (A19)", () => {
+  it("decodes the padded form to the same END, and nothing longer", async () => {
+    const { encodeEnd, decodeEnd, END_BYTES, END_PAD } = await import("./payloads");
+    const e = { count: 14, mode: 0 as const, programHash: new Uint8Array([1, 2, 3, 4]), phones: 2 };
+    const plain = encodeEnd(e);
+    const padded = encodeEnd(e, { padded: true });
+    expect(plain.length).toBe(END_BYTES);
+    expect(padded.length).toBe(END_BYTES + 1);
+    expect(padded[END_BYTES]).toBe(END_PAD);
+    expect(decodeEnd(padded)).toEqual(decodeEnd(plain));
+    expect(decodeEnd(new Uint8Array([...padded, 0]))).toBeNull();
+  });
+});

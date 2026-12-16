@@ -172,6 +172,27 @@ describe("recovery", () => {
     h.stop();
   });
 
+  it("completes in a room that swallows every END of normal length: repeats alternate the padded form (A19)", async () => {
+    const h = createHarness();
+    // Statement 0 and 5 are lost too, so without END the phone knows of a gap but not the count.
+    const lost = new Set([0, 5]);
+    h.toReceiver.drop = (f) => (f.type === FrameType.END && f.payload.length === 7) || (f.type === FrameType.STMT && lost.delete(f.seq));
+    const nacks: number[][] = [];
+    h.receiver.events.on("nack", (e) => nacks.push(e.missing));
+    let acked = false;
+    h.sender.events.on("acked", () => (acked = true));
+    const order: string[] = []; // the laptop sends in priority order, not file order
+    h.sender.events.on("statementSent", (e) => order.push(FIRST.find((x) => x.name === e.name)!.text));
+    await h.start();
+    const c = await h.deliver(FIRST, false);
+    expect(c!.missing).toEqual([]);
+    expect(acked).toBe(true);
+    // The first NACK, made without END, already asks for the known gap below the highest statement.
+    expect(nacks[0]).toEqual([0, 5]);
+    expect(h.program.base).toBe(applyMessage("", order, false));
+    h.stop();
+  });
+
   it("answers a NACK heard twice with one resend round", async () => {
     const h = createHarness();
     let dropped = false;

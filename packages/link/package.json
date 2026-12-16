@@ -7,7 +7,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./trial": "./src/trial.ts",
-    "./harness": "./src/harness.ts"
+    "./harness": "./src/harness.ts",
+    "./room": "./src/room.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json"

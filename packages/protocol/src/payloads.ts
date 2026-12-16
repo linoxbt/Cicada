@@ -52,6 +52,13 @@ export interface ErrorPayload {
 export const HELLO_BYTES = 12;
 export const HELLO_ACK_BYTES = 17;
 export const END_BYTES = 7;
+/**
+ * An END may carry one more byte, this padding, which the receiver ignores (A19). The laptop
+ * alternates the two lengths on repeats: a different length moves every tone of the frame, so a
+ * room that swallows one END's sound does not swallow every copy (A16 does the same for
+ * statements by alternating codecs).
+ */
+export const END_PAD = 0xa5;
 /** count is one byte, so a message holds at most 255 statements (seq 0-254). */
 export const MAX_STATEMENTS = 255;
 
@@ -140,21 +147,22 @@ export function helloMismatch(theirs: Hello, ours: Pick<Hello, "libHash" | "dict
   return null;
 }
 
-export function encodeEnd(e: End): Uint8Array {
+export function encodeEnd(e: End, opts: { padded?: boolean } = {}): Uint8Array {
   if (!Number.isInteger(e.count) || e.count < 0 || e.count > MAX_STATEMENTS) {
     throw new ProtocolError(`END count must be 0-${MAX_STATEMENTS}, got ${e.count}`);
   }
   if (e.mode !== 0 && e.mode !== 1) throw new ProtocolError(`END mode must be 0 or 1, got ${String(e.mode)}`);
-  const out = new Uint8Array(END_BYTES);
+  const out = new Uint8Array(END_BYTES + (opts.padded ? 1 : 0));
   out[0] = e.count;
   out[1] = e.mode;
   out.set(hash4("programHash", e.programHash), 2);
   out[6] = phonesByte(e.phones);
+  if (opts.padded) out[END_BYTES] = END_PAD;
   return out;
 }
 
 export function decodeEnd(p: Uint8Array): End | null {
-  if (p.length !== END_BYTES || p[0]! > MAX_STATEMENTS || p[1]! > 1) return null;
+  if ((p.length !== END_BYTES && p.length !== END_BYTES + 1) || p[0]! > MAX_STATEMENTS || p[1]! > 1) return null;
   return { count: p[0]!, mode: p[1] as EndMode, programHash: p.slice(2, 6), phones: Math.max(1, p[6]!) };
 }
 

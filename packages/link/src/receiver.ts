@@ -531,10 +531,16 @@ export class ReceiverLink {
     };
   }
 
+  /**
+   * The statements known to be missing. Without END the count is unknown, but a gap below the
+   * highest statement heard is certain: asking for those now saves a round when END is lost too
+   * (in a room that swallows END, the phone otherwise asked only for END, again and again).
+   */
   private missing(m: Inbound): number[] {
     const out: number[] = [];
-    if (!m.end) return out;
-    for (let i = 0; i < m.end.count; i++) if (!m.statements.has(i)) out.push(i);
+    const heard = [...m.statements.keys(), ...m.frags.keys()];
+    const upTo = m.end ? m.end.count : heard.length ? Math.max(...heard) : 0;
+    for (let i = 0; i < upTo; i++) if (!m.statements.has(i)) out.push(i);
     return out;
   }
 
@@ -557,7 +563,8 @@ export class ReceiverLink {
       this.complete(m);
       return null;
     }
-    // Without END the count is unknown: an empty bitmap asks for END again.
+    // Without END the count is unknown: the bitmap holds the known gaps, and an empty one asks
+    // for END again. The laptop's resend round always ends with END.
     return this.nack(m, missing);
   }
 
@@ -571,7 +578,7 @@ export class ReceiverLink {
     m.asked = missing.length ? new Set(missing) : "end";
     this.events.emit("nack", { msgId: m.msgId, missing, round: m.rounds + 1 });
     this.armStall(m);
-    const count = m.end?.count ?? 0;
+    const count = m.end?.count ?? (missing.length ? missing[missing.length - 1]! + 1 : 0);
     return [
       frame({
         dir: RECEIVER_DIR,
