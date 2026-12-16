@@ -64,12 +64,40 @@ writeFileSync(
   ) + "\n",
 );
 
+// Both pages run ggwave, whose Emscripten bindings build functions with `new Function`
+// (unsafe-eval), and OpenUI components set inline styles. Nothing is loaded from another host.
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self' data:",
+  "connect-src 'self' ws: wss:",
+  "worker-src 'self' blob:",
+  "media-src 'self' blob:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'none'",
+  "frame-ancestors 'none'",
+].join("; ");
+
+export const SECURITY_HEADERS = {
+  "content-security-policy": CSP,
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "DENY",
+  "referrer-policy": "no-referrer",
+  "permissions-policy": "camera=(), geolocation=(), payment=(), usb=(), microphone=(self), bluetooth=(self), screen-wake-lock=(self)",
+  "cross-origin-opener-policy": "same-origin",
+};
+
 writeFileSync(
   `${out}/config.json`,
   JSON.stringify(
     {
       version: 3,
       routes: [
+        // Every response: no sniffing, no framing, no referrer leaks, only the devices Cicada uses.
+        { src: "^/.*$", headers: SECURITY_HEADERS, continue: true },
         // The service worker must be re-checked on every visit, or an old phone build lingers.
         { src: "^/phone/sw\\.js$", headers: { "cache-control": "public, max-age=0, must-revalidate" }, continue: true },
         { src: "^/api(?:/.*)?$", dest: "/api" },

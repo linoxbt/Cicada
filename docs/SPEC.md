@@ -346,9 +346,10 @@ NEBIUS_MODEL=           # chosen on Dec 12
 THESYS_API_KEY=         # optional Gateway fallback
 PORT=8787
 CICADA_PROTOCOL=AUDIBLE_FAST   # AUDIBLE_NORMAL | AUDIBLE_FAST | AUDIBLE_FASTEST, or ULTRASOUND_* [A12]; set from the spike
-CICADA_DSS=off                 # on | off, both ends must match [A11, A12]
+CICADA_DSS=on                  # on | off, both ends must match [A11, A12]
 CICADA_VOLUME=25
-CICADA_FRAME_MAX=60            # bytes per frame, at most 140; set from the spike [A12]
+CICADA_FRAME_MAX=120           # bytes per frame, at most 140; set from the spike [A12]
+# Values above are the simulated Gate A result (Dec 12); echoey room: CICADA_PROTOCOL=ULTRASOUND_NORMAL [Phase 4]
 ```
 
 ## 7. Component library and system prompt
@@ -508,7 +509,7 @@ The sender validates each statement before transmitting. On parser errors other 
 
 ## 9. Wire protocol v1
 
-Every transmission is one frame of at most `FRAME_MAX` bytes: a 5-byte header, a payload, and a 1-byte CRC. `FRAME_MAX` is 140 for audio (ggwave's variable-length limit) and is lowered if the Dec 12 spike shows smaller frames decode more reliably. The frame encoder rejects any frame longer than `FRAME_MAX`, because ggwave does not [A9].
+Every transmission is one frame of at most `FRAME_MAX` bytes: a 6-byte header (5 bytes in version 1; version 2 added the `peer` byte [A18]), a payload, and a 1-byte CRC. `docs/PROTOCOL.md` is the byte-level reference. `FRAME_MAX` is 140 for audio (ggwave's variable-length limit) and is lowered if the Dec 12 spike shows smaller frames decode more reliably. The frame encoder rejects any frame longer than `FRAME_MAX`, because ggwave does not [A9].
 
 ### Frame layout
 

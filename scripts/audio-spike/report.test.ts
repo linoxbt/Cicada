@@ -272,6 +272,18 @@ describe("markdown", () => {
     expect(md).toContain("CICADA_PROTOCOL=AUDIBLE_FAST\nCICADA_DSS=off\nCICADA_VOLUME=25\nCICADA_FRAME_MAX=60");
   });
 
+  it("says a pass from the simulator is not a pass over real air", () => {
+    const r = run({ device: "simulated: pixel", distance: "1m", room: "quiet" }, [
+      { runId: 1, settingId: 0, protocol: "AUDIBLE_FAST", frameBytes: 60, heard: 20 },
+    ]);
+    const pooled = pool(r.received, r.sent);
+    expect(pooled.simulatedOnly).toBe(true);
+    const md = renderReport({ files, pooled, verdict: decide(pooled.rows), room: "quiet", date: "2026-12-12", dirLabel: "docs/bench/" });
+    expect(md).toContain("**Gate A (simulated room): passed.**");
+    expect(md).toContain("not real air");
+    expect(md).not.toContain("**Gate A: passed.**");
+  });
+
   it("points at the Dec 13 retry and Tell on a failure", () => {
     const r = run(quiet1m, [{ runId: 1, settingId: 0, protocol: "AUDIBLE_FAST", frameBytes: 60, heard: 12 }]);
     const pooled = pool(r.received, r.sent);

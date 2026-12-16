@@ -326,3 +326,42 @@ Already built in Phase 3: NACK and selective retransmit, the lost-END rule, HELL
 - Hands-on, when devices are available: two phones on the laptop's hotspot (scan the console's code), then one phone by Bluetooth (`CICADA_BLE=1`).
 - Known limit: the hosted site (Vercel) has no hub. Wi-Fi and Bluetooth need the laptop to run `pnpm dev`; the phone app installed from the hosted site can still use Bluetooth to such a laptop with airplane mode on and Bluetooth turned on.
 
+
+## Audit fixes (Dec 15)
+
+A full audit on Dec 15 (requirements, wiring, security, robustness) found issues in every layer. They are fixed in place; this section records what changed in behaviour and every decision taken with a default. Byte-level rules are in `docs/PROTOCOL.md`.
+
+**Exactly-once and the link**
+- The phone saves its next msgId and call id with its identity, and call keys carry the phone's nonce. Before, a reloaded phone restarted its counters, and the laptop handed it the cached result of an earlier call (in a test, Bob's tap got Amina's registration). The laptop forgets inbound messages after 2 minutes; the server's call cache keeps 512 results for 10 minutes and drops a failed call so a retry runs it again.
+- A corrupted HELLO can no longer wipe the phone's screen: a new session must be confirmed by a second frame of it. One corrupted msgId no longer cuts an unfinished message short: the receiver switches message only after two frames of the new one.
+- A phone on another build is left out of the room instead of blocking the laptop for every phone. The receiver accepts frames up to 140 B whatever its own `frameMax`. Codec A refuses to inflate past 64 KB.
+
+**Console**
+- A dropped or stalled stream (60 s without data) ends the turn with an error instead of locking Send. Reset and Connect cancel the running turn. A failed link start is torn down and names the link. The model's "fix this statement" call times out after 30 s.
+- The console sends the phone's program with every turn, so the server writes a patch against what the phone actually holds (it held its own copy before, which a restart or a second console made wrong). A turn the model cut off at its token limit says so on the console.
+
+**Server**
+- Request bodies are JSON only (415 otherwise) and at most 64 KB (413); tool arguments at most 4,000 characters.
+- Rate limits per client and minute: 30 model turns, 120 tool calls, 20 resets (429 with `retry-after`). Decision, the limits. Default: those numbers. They are far above a demo's pace and far below what would run up a Nebius bill.
+- Hosted (Vercel): each console gets its own demo registrations, keyed by its session id, so two visitors don't see each other's households; Reset clears only that console's. Error messages to the browser are generic when hosted; details stay in the function log.
+- An empty model answer is an error, not a blank screen. At most 1,000 conversations are kept; the oldest idle ones go first. Ctrl-C closes the hub and the server cleanly.
+- What the phone sends (button label, form values) is fenced in the prompt as data, `<phone-data>…</phone-data>`, and cannot close the fence. Someone typing "ignore your rules" into a name field gets a household named that.
+- "Registered today" uses `CICADA_TZ` (an IANA zone such as `Africa/Lagos`) when set. Decision: default empty, the server's own zone, which is right on a laptop. On Vercel the zone is UTC; set `CICADA_TZ` in the project if the venue is not on UTC.
+
+**Wi-Fi hub**
+- The laptop role is accepted only from the laptop itself, the phone role only with the join key (made at server start, in the console's join URL and QR code), and every upgrade must be same-origin. Before, anyone on the same Wi-Fi could join the room or pose as the laptop.
+
+**Phone**
+- A new session starts with an empty form: an earlier visit's typed values no longer reappear in a different screen.
+- A failed microphone start releases the microphone and the wake lock. Wi-Fi retries the hub every 3 s, so a phone opened before the laptop's server joins by itself.
+- A link in a generated screen never navigates the phone away; it shows a toast.
+- The phone page carries a Content-Security-Policy. It allows `unsafe-eval`, because ggwave's WebAssembly bindings build functions with `new Function` when they load; nothing is loaded from any other host.
+- Decision, app updates. Default: the new version is downloaded in the background and used on the next launch (`registerType: "prompt"`); before, an update could reload the phone in the middle of a demo.
+- Decision, offline cache size. Default: keep all 11 MB (about 1,700 files, mostly icon chunks the renderer loads lazily). Trimming it would make some screens fail offline, which is the case Cicada exists for.
+
+**Hosted site**
+- Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, a `Permissions-Policy` limited to microphone, Bluetooth and the wake lock, and `Cross-Origin-Opener-Policy`.
+
+**Docs**
+- Gate A is reported as "passed in the simulated room" wherever the data came from the simulator; `pnpm spike:report` now labels it itself. The real-air verdict needs devices.
+- `.env.example`: the echoey-room fallback is `ULTRASOUND_NORMAL` (the Gate C finding), and `THESYS_API_KEY` is marked as not read: the Gateway fallback was not built. Decision: not building it. Default: the replay recordings cover a venue without internet; the Gateway would also drop `editMode`, tool calls and bindings (SPEC §6).

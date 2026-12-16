@@ -231,6 +231,8 @@ export interface Pooled {
   unmatchedRuns: number[];
   /** Summary rows whose run has no sent log (fine: the summary is complete for what was heard). */
   runsWithoutSentLog: number[];
+  /** Every run came from the acoustic simulator (device label "simulated: ..."), none from real air. */
+  simulatedOnly: boolean;
 }
 
 const paramsKey = (p: SettingParams) => `${p.protocol}|${p.dss}|${p.kind}|${p.frameBytes}|${p.volume}`;
@@ -305,6 +307,7 @@ export function pool(received: readonly ReceivedRow[], sent: readonly SentSettin
     filledFromSent,
     unmatchedRuns: [...unmatched].sort((a, b) => a - b),
     runsWithoutSentLog: [...runLabels.keys()].filter((id) => !sentRuns.has(id)).sort((a, b) => a - b),
+    simulatedOnly: received.length > 0 && received.every((r) => r.device.startsWith("simulated")),
   };
 }
 
@@ -441,7 +444,14 @@ export function renderReport({ files, pooled, verdict, room, date, dirLabel }: R
   );
   const { best, closest } = verdict;
   if (verdict.pass && best && verdict.env) {
-    out.push(`**Gate A: passed.** ${setting(best)}: ${pct(best.success)} success, ${bps(best.effectiveBps)} B/s effective.`, "");
+    // A pass from the acoustic simulator is not a pass over real air (audit A12): say which it is.
+    out.push(
+      pooled.simulatedOnly
+        ? `**Gate A (simulated room): passed.** ${setting(best)}: ${pct(best.success)} success, ${bps(best.effectiveBps)} B/s effective. ` +
+            "Every run here is from the acoustic simulator, not real air: the real-air verdict needs a laptop and phone."
+        : `**Gate A: passed.** ${setting(best)}: ${pct(best.success)} success, ${bps(best.effectiveBps)} B/s effective.`,
+      "",
+    );
     for (const r of verdict.elsewhere) out.push(`- Same setting at ${r.distance}, ${r.room}: ${pct(r.success)} (${r.exact} / ${r.expected}).`);
     if (verdict.elsewhere.length) out.push("");
     out.push("Settings for `.env`:", "", "```", ...Object.entries(verdict.env).map(([k, v]) => `${k}=${v}`), "```");
